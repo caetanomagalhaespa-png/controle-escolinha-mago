@@ -7,172 +7,85 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet">
-  
-  <!-- Firebase (cole sua config abaixo) -->
   <script>
-    window.FIREBASE_CONFIG = {
-      apiKey: "COLE_SUA_API_KEY_AQUI",
-      authDomain: "SEU_PROJETO.firebaseapp.com",
-      projectId: "SEU_PROJETO",
-      storageBucket: "SEU_PROJETO.appspot.com",
-      messagingSenderId: "000000000000",
-      appId: "1:000000000000:web:000000000000"
-    };
-  </script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-
-  <script>
-/* Firebase-backed dataSdk (Firestore) with localStorage fallback.
- * Como usar:
- * 1) Crie um projeto no Firebase (https://console.firebase.google.com)
- * 2) Ative Firestore Database e (recomendado) Authentication > Método de login > Anônimo
- * 3) Em Configurações do projeto > Seus apps > Web, copie o firebaseConfig
- * 4) Cole o config em window.FIREBASE_CONFIG (neste arquivo/HTML) OU crie firebase-config.js
- * Os dados ficam na coleção: mago_volei_dados (documento por registro, id = __backendId)
- */
 (function () {
   const STORAGE_KEY = 'mago_volei_dados_v1';
-  const COLLECTION = 'mago_volei_dados';
 
-  function loadLocal() {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { return []; }
+  function load() {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    } catch (e) {
+      return [];
+    }
   }
-  function saveLocal(data) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
-  function uid() { return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9); }
+
+  function save(data) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  }
+
+  function uid() {
+    return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+  }
 
   let _handler = null;
-  let _useFirebase = false;
-  let _db = null;
-  let _unsubscribe = null;
-  let _cache = [];
-
-  function notify(data) {
-    _cache = Array.isArray(data) ? data : [];
-    if (_handler && typeof _handler.onDataChanged === 'function') {
-      try { _handler.onDataChanged(_cache.slice()); } catch (e) { console.error(e); }
-    }
-  }
-
-  function getConfig() {
-    return window.FIREBASE_CONFIG || null;
-  }
-
-  async function initFirebase() {
-    const cfg = getConfig();
-    if (!cfg || !cfg.apiKey || cfg.apiKey === 'COLE_SUA_API_KEY_AQUI') return false;
-    if (!window.firebase) {
-      console.error('Firebase SDK não carregado. Verifique os scripts no HTML.');
-      return false;
-    }
-    try {
-      if (!firebase.apps || !firebase.apps.length) {
-        firebase.initializeApp(cfg);
-      } else {
-        firebase.app();
-      }
-      // auth anônima (recomendado quando as regras exigem request.auth != null)
-      if (firebase.auth) {
-        try { await firebase.auth().signInAnonymously(); } catch (e) { console.warn('Auth anônima não disponível:', e.message); }
-      }
-      _db = firebase.firestore();
-      _useFirebase = true;
-      return true;
-    } catch (e) {
-      console.error('Falha ao iniciar Firebase:', e);
-      return false;
-    }
-  }
-
-  function startListener() {
-    if (!_useFirebase || !_db) return;
-    if (_unsubscribe) { try { _unsubscribe(); } catch (e) {} }
-    _unsubscribe = _db.collection(COLLECTION).onSnapshot((snap) => {
-      const data = [];
-      snap.forEach((doc) => {
-        const d = doc.data() || {};
-        d.__backendId = d.__backendId || doc.id;
-        data.push(d);
-      });
-      try { saveLocal(data); } catch (e) {}
-      notify(data);
-    }, (err) => {
-      console.error('Erro no listener Firestore:', err);
-      notify(loadLocal());
-    });
-  }
 
   window.dataSdk = {
     async init(handler) {
       _handler = handler;
-      const ok = await initFirebase();
-      if (ok) {
-        startListener();
-        return { isOk: true, mode: 'firebase' };
+      try {
+        if (_handler && typeof _handler.onDataChanged === 'function') {
+          _handler.onDataChanged(load());
+        }
+        return { isOk: true };
+      } catch (e) {
+        console.error(e);
+        return { isOk: false, error: e };
       }
-      // fallback local
-      _useFirebase = false;
-      console.warn('Firebase não configurado - usando armazenamento local (não sincroniza entre aparelhos).');
-      notify(loadLocal());
-      return { isOk: true, mode: 'local' };
     },
 
     async create(record) {
       try {
-        const rec = Object.assign({}, record);
-        rec.__backendId = rec.__backendId || uid();
-        rec._updatedAt = new Date().toISOString();
-        if (_useFirebase && _db) {
-          await _db.collection(COLLECTION).doc(rec.__backendId).set(rec, { merge: true });
-          return { isOk: true, data: rec };
-        }
-        const data = loadLocal();
+        const data = load();
+        const rec = Object.assign({}, record, { __backendId: record.__backendId || uid() });
         data.push(rec);
-        saveLocal(data);
-        notify(loadLocal());
+        save(data);
+        if (_handler && typeof _handler.onDataChanged === 'function') {
+          _handler.onDataChanged(load());
+        }
         return { isOk: true, data: rec };
       } catch (e) {
-        console.error('create error', e);
         return { isOk: false, error: e };
       }
     },
 
     async update(record) {
       try {
-        if (!record || !record.__backendId) return { isOk: false, error: { message: 'Registro sem __backendId' } };
-        const rec = Object.assign({}, record, { _updatedAt: new Date().toISOString() });
-        if (_useFirebase && _db) {
-          await _db.collection(COLLECTION).doc(rec.__backendId).set(rec, { merge: true });
-          return { isOk: true, data: rec };
+        const data = load();
+        const idx = data.findIndex((d) => d.__backendId === record.__backendId);
+        if (idx === -1) {
+          return { isOk: false, error: { message: 'Registro nao encontrado' } };
         }
-        const data = loadLocal();
-        const idx = data.findIndex((d) => d.__backendId === rec.__backendId);
-        if (idx === -1) return { isOk: false, error: { message: 'Registro nao encontrado' } };
-        data[idx] = Object.assign({}, data[idx], rec);
-        saveLocal(data);
-        notify(loadLocal());
+        data[idx] = Object.assign({}, data[idx], record);
+        save(data);
+        if (_handler && typeof _handler.onDataChanged === 'function') {
+          _handler.onDataChanged(load());
+        }
         return { isOk: true, data: data[idx] };
       } catch (e) {
-        console.error('update error', e);
         return { isOk: false, error: e };
       }
     },
 
     async delete(record) {
       try {
-        if (!record || !record.__backendId) return { isOk: false, error: { message: 'Registro sem __backendId' } };
-        if (_useFirebase && _db) {
-          await _db.collection(COLLECTION).doc(record.__backendId).delete();
-          return { isOk: true };
-        }
-        let data = loadLocal();
+        let data = load();
         data = data.filter((d) => d.__backendId !== record.__backendId);
-        saveLocal(data);
-        notify(loadLocal());
+        save(data);
+        if (_handler && typeof _handler.onDataChanged === 'function') {
+          _handler.onDataChanged(load());
+        }
         return { isOk: true };
       } catch (e) {
-        console.error('delete error', e);
         return { isOk: false, error: e };
       }
     }
@@ -180,7 +93,13 @@
 
   window.elementSdk = {
     init(opts) {
-      try { if (opts && typeof opts.onConfigChange === 'function') { opts.onConfigChange(opts.defaultConfig || {}); } } catch (e) { console.error(e); }
+      try {
+        if (opts && typeof opts.onConfigChange === 'function') {
+          opts.onConfigChange(opts.defaultConfig || {});
+        }
+      } catch (e) {
+        console.error(e);
+      }
     }
   };
 })();
