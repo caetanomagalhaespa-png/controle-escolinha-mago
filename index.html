@@ -1215,7 +1215,7 @@ function editarAluno(id) {
   document.getElementById('f-resp-parentesco').value = a.responsavel_parentesco || '';
   document.getElementById('f-resp-papel').value = a.responsavel_papel || '';
   document.getElementById('btn-cancelar-edicao').classList.remove('hidden');
-  const bn=document.getElementById('banner-edicao'); if(bn){ bn.classList.remove('hidden'); document.getElementById('banner-edicao-texto').textContent='Editando: '+(a.nome||'aluno')+' ? altere os dados e clique em Atualizar Aluno'; }
+  const bn=document.getElementById('banner-edicao'); if(bn){ bn.classList.remove('hidden'); document.getElementById('banner-edicao-texto').textContent='Editando: '+(a.nome||'aluno')+' — altere os dados e clique em Atualizar Aluno'; }
   document.getElementById('btn-submit').innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Atualizar Aluno';
   try{lucide.createIcons();}catch(e){}
   switchTab('cadastro');
@@ -1791,6 +1791,7 @@ function renderRelatorios() {
   const pagamentos = getPagamentos();
   const custos = getCustos();
   const pats = getPatrocinadores();
+  const inventario = getInventario();
 
   // filter by period where applicable
   const pagamentosF = pagamentos.filter(p => inRange(p.data_pagamento || p.created_at, range));
@@ -1844,9 +1845,9 @@ function renderRelatorios() {
     set('rel-caixa-saldo', ultimo ? (moeda(ultimo.dinheiro_caixa ?? ultimo.saldo_esperado ?? ultimo.saldo_inicial) + ' (fechado)') : 'Sem caixa');
   }
 
-  renderRelCharts({receitaRecebida, receitaPendente, receitaPats, despesas, saldo, alunosAtivos, alunosInativos, alunosIsentos, emAtraso, totalAlunos});
-  renderRelInventario(inventario);
-  renderRelPatrocinadores(patsF, pats);
+  try { renderRelCharts({receitaRecebida, receitaPendente, receitaPats, despesas, saldo, alunosAtivos, alunosInativos, alunosIsentos, emAtraso, totalAlunos}); } catch (e) { console.error('Graficos:', e); }
+  try { renderRelInventario(inventario); } catch (e) { console.error('Inventario:', e); }
+  try { renderRelPatrocinadores(patsF, pats); } catch (e) { console.error('Patrocinadores:', e); }
 }
 
 function renderRelCharts(m) {
