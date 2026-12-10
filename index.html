@@ -140,7 +140,7 @@
     </div>
    </header>
    <nav class="bg-gradient-to-r from-purple-900/20 to-blue-900/20 backdrop-blur-sm border-b border-purple-500/30 px-4">
-    <div class="max-w-7xl mx-auto flex gap-2 py-3 overflow-x-auto"><button onclick="switchTab('alunos')" id="tab-alunos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="users" class="w-4 h-4"></i> Alunos</button> <button onclick="switchTab('cadastro')" id="tab-cadastro" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="user-plus" class="w-4 h-4"></i> Cadastrar</button> <button onclick="switchTab('caixa')" id="tab-caixa" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="inbox" class="w-4 h-4"></i> Caixa</button> <button onclick="switchTab('financeiro')" id="tab-financeiro" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="wallet" class="w-4 h-4"></i> Financeiro</button> <button onclick="switchTab('pagamentos')" id="tab-pagamentos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="credit-card" class="w-4 h-4"></i> Pagamentos</button> <button onclick="switchTab('custos')" id="tab-custos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="dollar-sign" class="w-4 h-4"></i> Custos</button> <button onclick="switchTab('patrocinadores')" id="tab-patrocinadores" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="gift" class="w-4 h-4"></i> Patrocinadores</button> <button onclick="switchTab('inventario')" id="tab-inventario" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="package" class="w-4 h-4"></i> Inventário</button> <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-active px-4 py-2 rounded-xl font-bold text-sm whitespace-nowrap transition-all flex items-center gap-2 shadow-lg"><i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard</button> <button onclick="switchTab('relatorios')" id="tab-relatorios" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4"></i> Relatórios</button></div>
+    <div class="max-w-7xl mx-auto flex gap-2 py-3 overflow-x-auto"><button onclick="switchTab('alunos')" id="tab-alunos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="users" class="w-4 h-4"></i> Alunos</button> <button onclick="novoAluno()" id="tab-cadastro" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="user-plus" class="w-4 h-4"></i> Cadastrar</button> <button onclick="switchTab('caixa')" id="tab-caixa" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="inbox" class="w-4 h-4"></i> Caixa</button> <button onclick="switchTab('financeiro')" id="tab-financeiro" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="wallet" class="w-4 h-4"></i> Financeiro</button> <button onclick="switchTab('pagamentos')" id="tab-pagamentos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="credit-card" class="w-4 h-4"></i> Pagamentos</button> <button onclick="switchTab('custos')" id="tab-custos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="dollar-sign" class="w-4 h-4"></i> Custos</button> <button onclick="switchTab('patrocinadores')" id="tab-patrocinadores" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="gift" class="w-4 h-4"></i> Patrocinadores</button> <button onclick="switchTab('inventario')" id="tab-inventario" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="package" class="w-4 h-4"></i> Inventário</button> <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-active px-4 py-2 rounded-xl font-bold text-sm whitespace-nowrap transition-all flex items-center gap-2 shadow-lg"><i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard</button> <button onclick="switchTab('relatorios')" id="tab-relatorios" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4"></i> Relatórios</button></div>
    </nav>
    <main class="max-w-7xl mx-auto p-4 md:p-6">
     <!-- Tab: Alunos -->
@@ -168,6 +168,7 @@
     <!-- Tab: Cadastro -->
     <div id="panel-cadastro" class="hidden">
      <h2 class="text-lg font-semibold text-white mb-6">Cadastro de Aluno</h2>
+     <div id="banner-edicao" class="hidden flex items-center justify-between gap-3 bg-orange-500/20 border border-orange-500/50 rounded-lg p-3 text-orange-200 text-sm"><span id="banner-edicao-texto">Editando aluno</span><button type="button" onclick="cancelarEdicao()" class="text-orange-100 underline">Cancelar edi??o</button></div>
      <form id="form-aluno" onsubmit="handleSubmitAluno(event)" class="space-y-6">
       <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
        <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="user" class="w-4 h-4"></i> Dados do Aluno</h3>
@@ -538,7 +539,10 @@
          <label class="text-slate-300 text-sm mb-1 block">Responsável pelo Pagamento *</label><select id="fm-responsavel" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione um responsável</option></select>
         </div>
         <div>
-         <label class="text-slate-300 text-sm mb-1 block">Data de Cadastro *</label><input id="fm-data-cadastro" type="date" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+         <label class="text-slate-300 text-sm mb-1 block">Vencimento *</label><select id="fm-tipo-vencimento" onchange="alternarDataPagamento()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="dia5">Dia 5 de cada mês</option><option value="agendado">Data agendada</option></select>
+        </div>
+        <div id="campo-data-agendada" class="hidden">
+         <label class="text-slate-300 text-sm mb-1 block">Data agendada de pagamento *</label><input id="fm-data-pagamento" type="date" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
         </div>
         <div>
          <label class="text-slate-300 text-sm mb-1 block">Forma de Pagamento</label><select id="fm-forma-pagamento" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Cartão">Cartão</option><option value="Isenção">Isenção</option><option value="Desconto">Desconto</option></select>
@@ -566,7 +570,8 @@
       <div class="flex gap-2 flex-wrap"><button onclick="setFiltroFinanceiro('')" id="filtro-todos" class="tab-active px-4 py-2 rounded-lg text-sm font-medium">Todos</button> <button onclick="setFiltroFinanceiro('Ativo')" id="filtro-ativo" class="tab-inactive px-4 py-2 rounded-lg text-sm font-medium">✅ Ativo</button> <button onclick="setFiltroFinanceiro('Inativo')" id="filtro-inativo" class="tab-inactive px-4 py-2 rounded-lg text-sm font-medium">❌ Inativo</button>
       </div>
      </div>
-     <div id="mensalidades-list" class="grid gap-4"></div>
+     <div id="alerta-atrasos" class="hidden mb-4 bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-200 text-sm"></div>
+    <div id="mensalidades-list" class="grid gap-4"></div>
      <div id="mensalidades-empty" class="text-center py-16">
       <div class="text-5xl mb-4">
        💳
@@ -1021,7 +1026,7 @@ function renderAlunos() {
   list.innerHTML = filtered.map(a => {
     const actions = deleteConfirmId === a.__backendId
       ? `<button onclick="confirmDelete('${a.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
-      : `<button onclick="editarAluno('${a.__backendId}')" class="text-slate-400 hover:text-orange-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i></button><button onclick="clonarAluno('${a.__backendId}')" class="text-slate-400 hover:text-blue-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Clonar"><i data-lucide="copy" class="w-4 h-4"></i></button><button onclick="startDelete('${a.__backendId}')" class="text-slate-400 hover:text-red-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Deletar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+      : `<button onclick="editarAluno('${a.__backendId}')" class="text-slate-400 hover:text-orange-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i> Editar</button><button onclick="clonarAluno('${a.__backendId}')" class="text-slate-400 hover:text-blue-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Clonar"><i data-lucide="copy" class="w-4 h-4"></i></button><button onclick="startDelete('${a.__backendId}')" class="text-slate-400 hover:text-red-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Deletar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
     return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 hover:border-orange-500/30 transition-all">
       <div class="flex justify-between items-start gap-4">
         <div class="flex-1 cursor-pointer hover:bg-slate-700/30 p-2 rounded transition-all" onclick="editarAluno('${a.__backendId}')">
@@ -1047,6 +1052,10 @@ async function handleSubmitAluno(e) {
   const respNome = document.getElementById('f-resp-nome').value.trim();
   const respTel = document.getElementById('f-resp-telefone').value.trim();
   if (!nome || !respNome || !respTel) { err.textContent = 'Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  const normTxt = v => String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+  const nascNovo = document.getElementById('f-nascimento').value || '';
+  const duplicado = allData.find(a => (a.type === 'aluno' || a.record_type === 'aluno') && a.__backendId !== editingId && normTxt(a.nome) === normTxt(nome) && (a.data_nascimento || '') === nascNovo);
+  if (duplicado) { err.textContent = 'Já existe um aluno cadastrado com este nome e data de nascimento (' + (nascNovo ? formatarData(nascNovo) : 'sem data') + ').'; err.classList.remove('hidden'); return; }
   const btn = document.getElementById('btn-submit');
   btn.disabled = true; btn.textContent = 'Salvando...';
   const payload = {
@@ -1085,6 +1094,7 @@ async function handleSubmitAluno(e) {
     showToast(editingId ? 'Aluno atualizado!' : 'Aluno cadastrado!');
     document.getElementById('form-aluno').reset(); const idadeEl=document.getElementById('f-idade'); if(idadeEl) idadeEl.value='';
     editingId = null;
+    const bn=document.getElementById('banner-edicao'); if(bn) bn.classList.add('hidden');
     document.getElementById('btn-cancelar-edicao').classList.add('hidden');
     switchTab('alunos');
   } else {
@@ -1115,13 +1125,24 @@ function editarAluno(id) {
   document.getElementById('f-resp-parentesco').value = a.responsavel_parentesco || '';
   document.getElementById('f-resp-papel').value = a.responsavel_papel || '';
   document.getElementById('btn-cancelar-edicao').classList.remove('hidden');
+  const bn=document.getElementById('banner-edicao'); if(bn){ bn.classList.remove('hidden'); document.getElementById('banner-edicao-texto').textContent='Editando: '+(a.nome||'aluno')+' ? altere os dados e clique em Atualizar Aluno'; }
   document.getElementById('btn-submit').innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Atualizar Aluno';
   try{lucide.createIcons();}catch(e){}
   switchTab('cadastro');
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+function novoAluno() {
+  editingId = null;
+  document.getElementById('form-aluno').reset();
+  const idadeEl=document.getElementById('f-idade'); if(idadeEl) idadeEl.value='';
+  const bn=document.getElementById('banner-edicao'); if(bn) bn.classList.add('hidden');
+  document.getElementById('btn-cancelar-edicao').classList.add('hidden');
+  document.getElementById('btn-submit').innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Salvar Aluno';
+  switchTab('cadastro');
+}
 function cancelarEdicao() {
   editingId = null;
+  const bn=document.getElementById('banner-edicao'); if(bn) bn.classList.add('hidden');
   document.getElementById('form-aluno').reset();
   document.getElementById('btn-cancelar-edicao').classList.add('hidden');
   document.getElementById('btn-submit').innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Salvar Aluno';
@@ -1684,7 +1705,7 @@ function renderRelatorios() {
   // filter by period where applicable
   const pagamentosF = pagamentos.filter(p => inRange(p.data_pagamento || p.created_at, range));
   const custosF = custos.filter(c => inRange(c.data || c.created_at, range));
-  const mensalidadesF = mensalidades.filter(m => inRange(m.data_cadastro || m.created_at, range));
+  const mensalidadesF = mensalidades.filter(m => inRange(m.data_pagamento || m.data_cadastro || m.created_at, range));
   const patsF = pats.filter(p => inRange(p.patrocinador_data_inicio || p.created_at, range));
 
   const totalAlunos = alunos.length;
@@ -1876,7 +1897,7 @@ function exportarParaExcel(tipo) {
     getPagamentos().forEach(p => rows.push([p.aluno_nome,p.mes_ano,p.valor_pagamento,p.data_pagamento,p.forma_pagamento,p.status_pagamento||'Pago']));
   } else if (tipo === 'financeiro') {
     rows.push(['Aluno','Responsável','Data Cadastro','Forma','Valor Base','Desconto','Valor Final','Situação']);
-    getMensalidades().forEach(m => rows.push([m.aluno_nome,m.responsavel_nome,m.data_cadastro,m.forma_pagamento,m.valor_base,m.desconto,m.valor_final,m.situacao]));
+    getMensalidades().forEach(m => rows.push([m.aluno_nome,m.responsavel_nome,(m.tipo_vencimento==='agendado' && m.data_pagamento) ? m.data_pagamento : 'Dia 5',m.forma_pagamento,m.valor_base,m.desconto,m.valor_final,m.situacao]));
   } else if (tipo === 'custos') {
     rows.push(['Tipo','Data','Descrição','Valor','Status']);
     getCustos().forEach(c => rows.push([c.tipo_custo,c.data,c.descricao,c.valor,c.status]));
@@ -1988,20 +2009,44 @@ function setDesconto(v) {
   const forma = document.getElementById('fm-forma-pagamento');
   if (forma) { if (descontoAtual === 60) forma.value = 'Isenção'; }
 }
+function statusMensalidade(m) {
+  const agendado = m.tipo_vencimento === 'agendado' && m.data_pagamento;
+  const due = agendado ? m.data_pagamento : (mesAtualISO() + '-05');
+  const mesDue = due.slice(0,7);
+  const venc = formatarData(due);
+  const pagos = getPagamentos().filter(p => p.aluno_id === m.aluno_id && p.mes_ano === mesDue && (p.status_pagamento||'Pago') === 'Pago');
+  if (pagos.length) {
+    const dataPg = pagos.map(p => p.data_pagamento || '').sort()[0];
+    const noPrazo = !!dataPg && dataPg <= due;
+    return { venc, texto: noPrazo ? 'Pago no prazo' : 'Pago em atraso', cls: noPrazo ? 'text-green-400' : 'text-orange-400' };
+  }
+  if (hojeISO() > due) return { venc, texto: 'Atrasado', cls: 'text-red-400' };
+  return { venc, texto: 'A vencer', cls: 'text-yellow-400' };
+}
+function alternarDataPagamento() {
+  const tipo = document.getElementById('fm-tipo-vencimento')?.value || 'dia5';
+  const campo = document.getElementById('campo-data-agendada');
+  const inp = document.getElementById('fm-data-pagamento');
+  if (campo) campo.classList.toggle('hidden', tipo !== 'agendado');
+  if (inp) inp.required = tipo === 'agendado';
+}
 async function handleSubmitMensalidade(e) {
   e.preventDefault();
   const err = document.getElementById('form-mensalidade-error'); err.classList.add('hidden');
   const alunoId = document.getElementById('fm-aluno').value;
   const responsavel = document.getElementById('fm-responsavel').value;
-  const dataCadastro = document.getElementById('fm-data-cadastro').value;
-  if (!alunoId || !responsavel || !dataCadastro) { err.textContent = 'Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  const tipoVenc = document.getElementById('fm-tipo-vencimento').value || 'dia5';
+  const dataAgendada = tipoVenc === 'agendado' ? document.getElementById('fm-data-pagamento').value : '';
+  if (!alunoId || !responsavel || (tipoVenc === 'agendado' && !dataAgendada)) { err.textContent = 'Preencha os campos obrigatórios (inclua a data agendada).'; err.classList.remove('hidden'); return; }
   const aluno = allData.find(d => d.__backendId === alunoId);
   const payload = {
     type:'mensalidade', record_type:'mensalidade',
     aluno_id: alunoId,
     aluno_nome: aluno ? aluno.nome : '',
     responsavel_nome: responsavel,
-    data_cadastro: dataCadastro,
+    tipo_vencimento: tipoVenc,
+    data_pagamento: dataAgendada,
+    dia_vencimento: 5,
     forma_pagamento: document.getElementById('fm-forma-pagamento').value,
     valor_base: 60,
     desconto: descontoAtual,
@@ -2031,7 +2076,9 @@ function editarMensalidade(id) {
     const opt = document.createElement('option'); opt.value = m.responsavel_nome; opt.textContent = m.responsavel_nome; respSel.appendChild(opt);
   }
   document.getElementById('fm-responsavel').value = m.responsavel_nome || '';
-  document.getElementById('fm-data-cadastro').value = m.data_cadastro || '';
+  document.getElementById('fm-tipo-vencimento').value = m.tipo_vencimento || 'dia5';
+  document.getElementById('fm-data-pagamento').value = m.data_pagamento || '';
+  alternarDataPagamento();
   document.getElementById('fm-forma-pagamento').value = m.forma_pagamento || 'Pix';
   document.getElementById('fm-situacao').value = m.situacao || 'Ativo';
   setDesconto(m.desconto || 0);
@@ -2041,6 +2088,7 @@ function cancelarMensalidade() {
   editingMensalidadeId = null;
   const f = document.getElementById('form-mensalidade'); if (f) f.reset();
   setDesconto(0);
+  alternarDataPagamento();
   document.getElementById('btn-cancelar-mensalidade').classList.add('hidden');
 }
 function setFiltroFinanceiro(v) {
@@ -2059,6 +2107,8 @@ function renderMensalidades() {
   const empty = document.getElementById('mensalidades-empty');
   if (!list) return;
   let itens = getMensalidades();
+  const alerta = document.getElementById('alerta-atrasos');
+  if (alerta) { const atrasados = getMensalidades().filter(m => m.situacao === 'Ativo' && statusMensalidade(m).texto === 'Atrasado'); alerta.classList.toggle('hidden', atrasados.length === 0); alerta.textContent = atrasados.length ? 'Atenção: ' + atrasados.length + ' mensalidade(s) em atraso: ' + atrasados.map(m => m.aluno_nome).join(', ') : ''; }
   // stats
   const ativos = itens.filter(m => m.situacao === 'Ativo').length;
   const inativos = itens.filter(m => m.situacao === 'Inativo').length;
@@ -2083,7 +2133,7 @@ function renderMensalidades() {
     return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
       <div>
         <div class="flex items-center gap-2 flex-wrap"><h3 class="text-white font-semibold">${escapeHtml(m.aluno_nome || 'Aluno')}</h3><span class="text-xs px-2 py-0.5 rounded border ${statusColor}">${escapeHtml(m.situacao||'')}</span></div>
-        <p class="text-slate-400 text-sm mt-1">Responsável: ${escapeHtml(m.responsavel_nome||'-')} • Cadastro: ${formatarData(m.data_cadastro)}</p>
+        <p class="text-slate-400 text-sm mt-1">Responsável: ${escapeHtml(m.responsavel_nome||'-')} • Vencimento: <span class="text-slate-200">${statusMensalidade(m).venc}</span> &middot; <span class="${statusMensalidade(m).cls} font-semibold">${statusMensalidade(m).texto}</span></p>
         <p class="text-slate-400 text-sm">Pagamento: ${escapeHtml(m.forma_pagamento||'-')} • Desconto: ${moeda(m.desconto||0)}</p>
       </div>
       <div class="flex items-center gap-4">
