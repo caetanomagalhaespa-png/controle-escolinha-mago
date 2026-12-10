@@ -1,0 +1,2495 @@
+﻿<!doctype html>
+<html lang="pt-BR" class="h-full">
+ <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Escolinha do Mago de Vôlei</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet">
+  
+  <!-- Firebase (cole sua config abaixo) -->
+  <script>
+    window.FIREBASE_CONFIG = {
+      apiKey: "COLE_SUA_API_KEY_AQUI",
+      authDomain: "SEU_PROJETO.firebaseapp.com",
+      projectId: "SEU_PROJETO",
+      storageBucket: "SEU_PROJETO.appspot.com",
+      messagingSenderId: "000000000000",
+      appId: "1:000000000000:web:000000000000"
+    };
+  </script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script>
+/* Firebase-backed dataSdk (Firestore) with localStorage fallback.
+ * Como usar:
+ * 1) Crie um projeto no Firebase (https://console.firebase.google.com)
+ * 2) Ative Firestore Database e (recomendado) Authentication > Método de login > Anônimo
+ * 3) Em Configurações do projeto > Seus apps > Web, copie o firebaseConfig
+ * 4) Cole o config em window.FIREBASE_CONFIG (neste arquivo/HTML) OU crie firebase-config.js
+ * Os dados ficam na coleção: mago_volei_dados (documento por registro, id = __backendId)
+ */
+(function () {
+  const STORAGE_KEY = 'mago_volei_dados_v1';
+  const COLLECTION = 'mago_volei_dados';
+
+  function loadLocal() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { return []; }
+  }
+  function saveLocal(data) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+  function uid() { return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9); }
+
+  let _handler = null;
+  let _useFirebase = false;
+  let _db = null;
+  let _unsubscribe = null;
+  let _cache = [];
+
+  function notify(data) {
+    _cache = Array.isArray(data) ? data : [];
+    if (_handler && typeof _handler.onDataChanged === 'function') {
+      try { _handler.onDataChanged(_cache.slice()); } catch (e) { console.error(e); }
+    }
+  }
+
+  function getConfig() {
+    return window.FIREBASE_CONFIG || null;
+  }
+
+  async function initFirebase() {
+    const cfg = getConfig();
+    if (!cfg || !cfg.apiKey || cfg.apiKey === 'COLE_SUA_API_KEY_AQUI') return false;
+    if (!window.firebase) {
+      console.error('Firebase SDK não carregado. Verifique os scripts no HTML.');
+      return false;
+    }
+    try {
+      if (!firebase.apps || !firebase.apps.length) {
+        firebase.initializeApp(cfg);
+      } else {
+        firebase.app();
+      }
+      // auth anônima (recomendado quando as regras exigem request.auth != null)
+      if (firebase.auth) {
+        try { await firebase.auth().signInAnonymously(); } catch (e) { console.warn('Auth anônima não disponível:', e.message); }
+      }
+      _db = firebase.firestore();
+      _useFirebase = true;
+      return true;
+    } catch (e) {
+      console.error('Falha ao iniciar Firebase:', e);
+      return false;
+    }
+  }
+
+  function startListener() {
+    if (!_useFirebase || !_db) return;
+    if (_unsubscribe) { try { _unsubscribe(); } catch (e) {} }
+    _unsubscribe = _db.collection(COLLECTION).onSnapshot((snap) => {
+      const data = [];
+      snap.forEach((doc) => {
+        const d = doc.data() || {};
+        d.__backendId = d.__backendId || doc.id;
+        data.push(d);
+      });
+      try { saveLocal(data); } catch (e) {}
+      notify(data);
+    }, (err) => {
+      console.error('Erro no listener Firestore:', err);
+      notify(loadLocal());
+    });
+  }
+
+  window.dataSdk = {
+    async init(handler) {
+      _handler = handler;
+      const ok = await initFirebase();
+      if (ok) {
+        startListener();
+        return { isOk: true, mode: 'firebase' };
+      }
+      // fallback local
+      _useFirebase = false;
+      console.warn('Firebase não configurado - usando armazenamento local (não sincroniza entre aparelhos).');
+      notify(loadLocal());
+      return { isOk: true, mode: 'local' };
+    },
+
+    async create(record) {
+      try {
+        const rec = Object.assign({}, record);
+        rec.__backendId = rec.__backendId || uid();
+        rec._updatedAt = new Date().toISOString();
+        if (_useFirebase && _db) {
+          await _db.collection(COLLECTION).doc(rec.__backendId).set(rec, { merge: true });
+          return { isOk: true, data: rec };
+        }
+        const data = loadLocal();
+        data.push(rec);
+        saveLocal(data);
+        notify(loadLocal());
+        return { isOk: true, data: rec };
+      } catch (e) {
+        console.error('create error', e);
+        return { isOk: false, error: e };
+      }
+    },
+
+    async update(record) {
+      try {
+        if (!record || !record.__backendId) return { isOk: false, error: { message: 'Registro sem __backendId' } };
+        const rec = Object.assign({}, record, { _updatedAt: new Date().toISOString() });
+        if (_useFirebase && _db) {
+          await _db.collection(COLLECTION).doc(rec.__backendId).set(rec, { merge: true });
+          return { isOk: true, data: rec };
+        }
+        const data = loadLocal();
+        const idx = data.findIndex((d) => d.__backendId === rec.__backendId);
+        if (idx === -1) return { isOk: false, error: { message: 'Registro nao encontrado' } };
+        data[idx] = Object.assign({}, data[idx], rec);
+        saveLocal(data);
+        notify(loadLocal());
+        return { isOk: true, data: data[idx] };
+      } catch (e) {
+        console.error('update error', e);
+        return { isOk: false, error: e };
+      }
+    },
+
+    async delete(record) {
+      try {
+        if (!record || !record.__backendId) return { isOk: false, error: { message: 'Registro sem __backendId' } };
+        if (_useFirebase && _db) {
+          await _db.collection(COLLECTION).doc(record.__backendId).delete();
+          return { isOk: true };
+        }
+        let data = loadLocal();
+        data = data.filter((d) => d.__backendId !== record.__backendId);
+        saveLocal(data);
+        notify(loadLocal());
+        return { isOk: true };
+      } catch (e) {
+        console.error('delete error', e);
+        return { isOk: false, error: e };
+      }
+    }
+  };
+
+  window.elementSdk = {
+    init(opts) {
+      try { if (opts && typeof opts.onConfigChange === 'function') { opts.onConfigChange(opts.defaultConfig || {}); } } catch (e) { console.error(e); }
+    }
+  };
+})();
+
+</script>
+  <style>
+    * { font-family: 'Outfit', sans-serif; }
+    body { background: linear-gradient(135deg, #0f0a1f 0%, #1a0a2e 50%, #16213e 100%); }
+    .tab-active { background: linear-gradient(135deg, #a855f7 0%, #d946ef 100%); color: white; box-shadow: 0 0 20px rgba(168, 85, 247, 0.6); }
+    .tab-inactive { background: rgba(30, 41, 59, 0.5); color: #cbd5e1; border: 1px solid rgba(168, 85, 247, 0.2); }
+    .tab-inactive:hover { background: rgba(168, 85, 247, 0.1); color: #e879f9; border-color: rgba(168, 85, 247, 0.4); }
+    .card-glow { box-shadow: 0 0 30px rgba(168, 85, 247, 0.3), inset 0 0 20px rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.3); }
+    .input-field { transition: all 0.3s ease; border: 1px solid rgba(168, 85, 247, 0.2); background: rgba(15, 10, 31, 0.8); color: #fff; }
+    .input-field:focus { border-color: #a855f7; box-shadow: 0 0 20px rgba(168, 85, 247, 0.4), inset 0 0 10px rgba(168, 85, 247, 0.1); background: rgba(15, 10, 31, 0.9); outline: none; }
+    .toast { animation: slideIn 0.3s ease, fadeOut 0.3s ease 2.7s; border-radius: 12px; border: 1px solid; }
+    @keyframes slideIn { from { transform: translateY(-20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+    .delete-confirm { animation: shake 0.3s ease; }
+    @keyframes shake { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    .discount-btn.active { background: linear-gradient(135deg, #a855f7 0%, #d946ef 100%) !important; border-color: #a855f7 !important; box-shadow: 0 0 20px rgba(168, 85, 247, 0.8) !important; color: #fff !important; }
+    .magic-border { background: linear-gradient(135deg, #0f0a1f 0%, #1a0a2e 50%); border: 2px solid; border-image: linear-gradient(135deg, #a855f7, #d946ef, #f97316) 1; }
+    .glow-text { color: #e879f9; text-shadow: 0 0 20px rgba(168, 85, 247, 0.6); font-weight: 600; }
+    .btn-magic { background: linear-gradient(135deg, #a855f7 0%, #d946ef 100%); box-shadow: 0 0 20px rgba(168, 85, 247, 0.4); transition: all 0.3s ease; }
+    .btn-magic:hover { box-shadow: 0 0 30px rgba(168, 85, 247, 0.8), inset 0 0 20px rgba(255, 255, 255, 0.1); transform: translateY(-2px); }
+  </style>
+  <style>body { box-sizing: border-box; }</style>
+ </head>
+ <body class="h-full">
+  <div id="app" class="h-full w-full bg-slate-900 overflow-auto">
+   <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2"></div>
+   <header class="magic-border bg-gradient-to-r from-purple-900/40 via-blue-900/40 to-purple-900/40 backdrop-blur-sm border-purple-500/40 p-4 md:p-6">
+    <div class="max-w-7xl mx-auto flex items-center gap-4">
+     <div class="w-16 h-16 bg-gradient-to-br from-purple-500 to-pink-500 rounded-2xl flex items-center justify-center text-3xl shadow-lg shadow-purple-500/50 animate-pulse">
+      🏐✨
+     </div>
+     <div>
+      <h1 id="main-title" class="text-2xl md:text-3xl font-black glow-text">Escolinha do Mago de Vôlei</h1>
+      <p class="text-purple-300 text-sm font-semibold">⚡ Sistema de Controle Mágico</p>
+     </div>
+    </div>
+   </header>
+   <nav class="bg-gradient-to-r from-purple-900/20 to-blue-900/20 backdrop-blur-sm border-b border-purple-500/30 px-4">
+    <div class="max-w-7xl mx-auto flex gap-2 py-3 overflow-x-auto"><button onclick="switchTab('alunos')" id="tab-alunos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="users" class="w-4 h-4"></i> Alunos</button> <button onclick="switchTab('cadastro')" id="tab-cadastro" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="user-plus" class="w-4 h-4"></i> Cadastrar</button> <button onclick="switchTab('caixa')" id="tab-caixa" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="inbox" class="w-4 h-4"></i> Caixa</button> <button onclick="switchTab('financeiro')" id="tab-financeiro" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="wallet" class="w-4 h-4"></i> Financeiro</button> <button onclick="switchTab('pagamentos')" id="tab-pagamentos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="credit-card" class="w-4 h-4"></i> Pagamentos</button> <button onclick="switchTab('custos')" id="tab-custos" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="dollar-sign" class="w-4 h-4"></i> Custos</button> <button onclick="switchTab('patrocinadores')" id="tab-patrocinadores" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="gift" class="w-4 h-4"></i> Patrocinadores</button> <button onclick="switchTab('inventario')" id="tab-inventario" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="package" class="w-4 h-4"></i> Inventário</button> <button onclick="switchTab('dashboard')" id="tab-dashboard" class="tab-active px-4 py-2 rounded-xl font-bold text-sm whitespace-nowrap transition-all flex items-center gap-2 shadow-lg"><i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard</button> <button onclick="switchTab('relatorios')" id="tab-relatorios" class="tab-inactive px-4 py-2 rounded-xl font-semibold text-sm whitespace-nowrap transition-all flex items-center gap-2"><i data-lucide="file-text" class="w-4 h-4"></i> Relatórios</button></div>
+   </nav>
+   <main class="max-w-7xl mx-auto p-4 md:p-6">
+    <!-- Tab: Alunos -->
+    <div id="panel-alunos" class="hidden">
+     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
+      <div>
+       <h2 class="text-lg font-semibold text-white">Alunos Cadastrados</h2>
+       <p id="alunos-count" class="text-slate-400 text-sm">0 alunos</p>
+      </div>
+      <div class="flex gap-2 w-full sm:w-auto flex-col sm:flex-row">
+       <div class="relative flex-1 sm:flex-none sm:w-64">
+        <i data-lucide="search" class="absolute left-3 top-2.5 w-4 h-4 text-slate-400"></i><input id="search-alunos" type="text" placeholder="Buscar aluno..." oninput="renderAlunos()" class="input-field w-full bg-slate-800 border border-slate-600 rounded-lg pl-9 pr-4 py-2 text-white text-sm outline-none">
+       </div><button onclick="exportarParaExcel('alunos')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 whitespace-nowrap transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button>
+      </div>
+     </div>
+     <div id="alunos-list" class="grid gap-4"></div>
+     <div id="alunos-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       🏐
+      </div>
+      <p class="text-slate-400 text-lg">Nenhum aluno cadastrado ainda</p>
+      <p class="text-slate-500 text-sm mt-2">Vá em "Cadastrar" para adicionar o primeiro aluno.</p>
+     </div>
+    </div>
+    <!-- Tab: Cadastro -->
+    <div id="panel-cadastro" class="hidden">
+     <h2 class="text-lg font-semibold text-white mb-6">Cadastro de Aluno</h2>
+     <form id="form-aluno" onsubmit="handleSubmitAluno(event)" class="space-y-6">
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="user" class="w-4 h-4"></i> Dados do Aluno</h3>
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2">
+         <label class="text-slate-300 text-sm mb-1 block">Nome Completo *</label><input id="f-nome" type="text" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Nome do aluno">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Categoria</label><select id="f-categoria" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione</option><option value="Iniciante">Iniciante</option><option value="Iniciada">Iniciada</option><option value="Base">Base</option><option value="Adulto">Adulto</option><option value="Sele??o">Sele??o</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Etapa</label><select id="f-etapa" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione</option><option value="Sub-10">Sub-10</option><option value="Sub-11">Sub-11</option><option value="Sub-12">Sub-12</option><option value="Sub-13">Sub-13</option><option value="Sub-14">Sub-14</option><option value="Sub-15">Sub-15</option><option value="Sub-16">Sub-16</option><option value="Sub-17">Sub-17</option><option value="Sub-18">Sub-18</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Data de Nascimento</label><input id="f-nascimento" type="date" onchange="atualizarIdadeCadastro()" oninput="atualizarIdadeCadastro()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Idade</label><input id="f-idade" type="text" readonly class="input-field w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-2.5 text-slate-200 text-sm outline-none" placeholder="Calculada automaticamente">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">RG (máx. 10 dígitos)</label><input id="f-rg" type="text" maxlength="10" oninput="this.value=this.value.replace(/\D/g,'').slice(0,10)" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0000000000">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">CPF</label><input id="f-cpf" type="text" maxlength="14" oninput="maskCPF(this)" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="000.000.000-00">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Telefone do Aluno</label><input id="f-telefone" type="text" maxlength="15" oninput="maskTelefone(this)" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="(11) 9 0000-0000">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Email</label><input id="f-email" type="email" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="email@exemplo.com">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Instagram</label><input id="f-instagram" type="text" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="@instagram">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Escola</label><input id="f-escola" type="text" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Nome da escola">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">S?rie</label><input id="f-serie" type="text" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="S?rie/Ano">
+        </div>
+        <div class="md:col-span-2">
+         <label class="text-slate-300 text-sm mb-1 block">Endereço</label>
+         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <input id="f-endereco" type="text" class="input-field md:col-span-2 bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Rua"><input id="f-numero" type="text" class="input-field bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Número">
+         </div>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Bairro</label><input id="f-bairro" type="text" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Bairro">
+        </div>
+       </div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="shield" class="w-4 h-4"></i> Dados do Responsável</h3>
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2">
+         <label class="text-slate-300 text-sm mb-1 block">Nome do Responsável *</label><input id="f-resp-nome" type="text" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Nome completo">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">CPF do Responsável</label><input id="f-resp-cpf" type="text" maxlength="14" oninput="maskCPF(this)" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="000.000.000-00">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Telefone do Responsável *</label><input id="f-resp-telefone" type="text" required maxlength="15" oninput="maskTelefone(this)" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="(11) 9 0000-0000">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Parentesco</label><select id="f-resp-parentesco" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione</option><option value="Pai">Pai</option><option value="Mãe">Mãe</option><option value="Avô/Avó">Avô/Avó</option><option value="Tio/Tia">Tio/Tia</option><option value="Outro">Outro</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Papel do Responsável</label><select id="f-resp-papel" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione</option><option value="Responsável">Responsável (Pagador)</option><option value="Patrocinador">Patrocinador</option><option value="Padrinho">Padrinho/Madrinha</option><option value="Investidor">Investidor</option><option value="Incentivador">Incentivador</option></select>
+        </div>
+       </div>
+      </div>
+      <div id="form-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div>
+      <div class="flex gap-3">
+       <button type="submit" id="btn-submit" class="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-semibold py-3 rounded-xl transition-all flex items-center justify-center gap-2"><i data-lucide="save" class="w-5 h-5"></i> Salvar Aluno</button><button type="button" id="btn-cancelar-edicao" onclick="cancelarEdicao()" class="hidden px-6 bg-slate-700 hover:bg-slate-600 text-white font-semibold py-3 rounded-xl transition-all flex items-center justify-center gap-2"><i data-lucide="x" class="w-5 h-5"></i> Cancelar</button>
+      </div>
+     </form>
+    </div>
+    <!-- Tab: Caixa -->
+    <div id="panel-caixa" class="hidden">
+     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
+      <div>
+       <h2 class="text-lg font-semibold text-white">Controle de Caixa</h2>
+       <p id="caixa-count" class="text-slate-400 text-sm">Sistema de abertura e fechamento mensal</p>
+      </div>
+      <div class="flex gap-2">
+       <button onclick="abrirCaixaForm()" id="btn-abrir-caixa" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="unlock" class="w-4 h-4"></i> Abrir Caixa</button> <button onclick="mostrarFecharCaixa()" id="btn-fechar-caixa" class="hidden bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="lock" class="w-4 h-4"></i> Fechar Caixa</button>
+      </div>
+     </div>
+     <div id="caixa-status-box" class="bg-blue-900/30 border border-blue-500/30 rounded-xl p-4 mb-6 flex items-start gap-3">
+      <i data-lucide="info" class="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5"></i>
+      <div class="flex-1">
+       <h3 class="text-blue-300 font-semibold mb-2" id="caixa-status-titulo">📋 Status do Caixa</h3>
+       <p id="caixa-status-texto" class="text-blue-200 text-sm">Nenhum caixa aberto. Clique em "Abrir Caixa" para começar.</p>
+      </div>
+     </div>
+     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-gradient-to-br from-blue-900/40 to-blue-800/20 border border-blue-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-blue-300 text-sm">Saldo de Abertura</p>
+         <p id="saldo-abertura-display" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="inbox" class="w-8 h-8 text-blue-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-green-900/40 to-green-800/20 border border-green-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-green-300 text-sm">Total Entradas</p>
+         <p id="total-entradas-display" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="arrow-down" class="w-8 h-8 text-green-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-red-900/40 to-red-800/20 border border-red-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-red-300 text-sm">Total Saídas</p>
+         <p id="total-saidas-display" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="arrow-up" class="w-8 h-8 text-red-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-purple-900/40 to-purple-800/20 border border-purple-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-purple-300 text-sm">Saldo Final</p>
+         <p id="saldo-final-display" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="wallet" class="w-8 h-8 text-purple-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="unlock" class="w-4 h-4"></i> Abrir Caixa do Mês</h3>
+       <form id="form-abrir-caixa" onsubmit="handleAbrirCaixa(event)" class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Mês/Ano *</label> <input id="fc-mes-ano" type="month" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Saldo de Abertura (R$)</label> <input id="fc-saldo-abertura" type="number" step="0.01" min="0" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0,00">
+         </div>
+        </div>
+        <div id="form-abrir-caixa-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" class="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="unlock" class="w-4 h-4"></i> Abrir Caixa</button>
+       </form>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="lock" class="w-4 h-4"></i> Fechar Caixa do Mês</h3>
+       <form id="form-fechar-caixa" onsubmit="handleFecharCaixa(event)" class="space-y-4">
+        <div class="bg-slate-700/50 border border-slate-600 rounded-lg p-3 mb-3">
+         <p class="text-slate-300 text-sm">📋 <span id="fechamento-info">Nenhum caixa aberto</span></p>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Dinheiro em Caixa (R$) *</label> <input id="fc-dinheiro-caixa" type="number" step="0.01" min="0" required disabled class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0,00" oninput="calcularDiferencaCaixa()">
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Diferença (R$)</label> <input id="fc-diferenca" type="number" step="0.01" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none bg-slate-600" placeholder="0,00" readonly>
+         </div>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Observações</label> <textarea id="fc-obs-fechamento" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Notas sobre o fechamento..." rows="2"></textarea>
+        </div>
+        <div id="form-fechar-caixa-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" id="btn-submit-fechar" class="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2" disabled><i data-lucide="lock" class="w-4 h-4"></i> Fechar Caixa</button>
+       </form>
+      </div>
+     </div>
+     <div class="flex gap-2 flex-wrap mb-6">
+      <button onclick="exportarParaExcel('caixa')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button>
+     </div>
+     <h3 class="text-white font-semibold mb-3">📊 Histórico de Caixas</h3>
+     <div id="caixa-list" class="grid gap-4"></div>
+     <div id="caixa-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       💰
+      </div>
+      <p class="text-slate-400 text-lg">Nenhum caixa registrado</p>
+     </div>
+    </div>
+    <!-- Tab: Patrocinadores -->
+    <div id="panel-patrocinadores" class="hidden">
+     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6">
+      <div>
+       <h2 class="text-lg font-semibold text-white">Patrocinadores</h2>
+       <p id="patrocinadores-count" class="text-slate-400 text-sm">0 patrocinadores • R$ 0,00 total</p>
+      </div>
+      <div class="flex gap-2">
+       <button onclick="exportarParaExcel('patrocinadores')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button> <button onclick="togglePatrocinadorForm()" id="btn-add-patrocinador" class="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="plus" class="w-4 h-4"></i> Adicionar</button>
+      </div>
+     </div>
+     <div id="form-patrocinador-wrapper" class="hidden mb-6">
+      <form id="form-patrocinador" onsubmit="handleSubmitPatrocinador(event)" class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 id="titulo-form-patrocinador" class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="gift" class="w-4 h-4"></i> Novo Patrocinador</h3>
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2">
+         <label class="text-slate-300 text-sm mb-1 block">Nome/Empresa *</label><input id="fp-nome" type="text" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Nome do patrocinador">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Valor (R$) *</label><input id="fp-valor" type="number" step="0.01" min="0" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0,00">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Tipo de Patrocínio</label><select id="fp-tipo" onchange="atualizarCamposPagamento()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Mensal">📅 Mensal (12 parcelas)</option><option value="Trimestral">📊 Trimestral (4 parcelas)</option><option value="Semestral">📈 Semestral (2 parcelas)</option><option value="Anual">🎯 Anual (1 parcela)</option><option value="Único">⭐ Único</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Data da Primeira Parcela *</label><input id="fp-data-primeira" type="date" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+        </div>
+        <div id="info-proxima-parcela" class="hidden md:col-span-2 bg-blue-500/20 border border-blue-500/50 rounded-lg p-3">
+         <p class="text-blue-300 text-sm">📅 Próxima Parcela: <span id="proxima-parcela-data" class="font-bold text-blue-200">-</span></p>
+         <p class="text-blue-300 text-xs mt-1">Parcelas Restantes: <span id="parcelas-restantes" class="font-bold text-blue-200">-</span></p>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Forma de Pagamento</label><select id="fp-forma-pagamento" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Pix">💳 Pix</option><option value="Transferência">🏦 Transferência</option><option value="Dinheiro">💵 Dinheiro</option><option value="Cheque">📝 Cheque</option><option value="Cartão">💳 Cartão</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Status</label><select id="fp-status" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Ativo">✅ Ativo</option><option value="Pausado">⏸️ Pausado</option><option value="Encerrado">❌ Encerrado</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Contato</label><input id="fp-telefone" type="text" maxlength="15" oninput="maskTelefone(this)" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="(11) 9 0000-0000">
+        </div>
+       </div>
+       <div id="form-patrocinador-error" class="hidden mt-3 bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div>
+       <div class="flex gap-3 mt-4">
+        <button type="submit" id="btn-submit-patrocinador" class="flex-1 bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="save" class="w-4 h-4"></i> Salvar</button><button type="button" id="btn-cancelar-patrocinador" onclick="cancelarPatrocinador()" class="hidden px-6 py-2.5 bg-slate-700 hover:bg-slate-600 text-white font-semibold rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="x" class="w-5 h-5"></i> Cancelar</button>
+       </div>
+      </form>
+     </div>
+     <div id="patrocinadores-list" class="grid gap-4"></div>
+     <div id="patrocinadores-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       🎁
+      </div>
+      <p class="text-slate-400 text-lg">Nenhum patrocinador cadastrado</p>
+     </div>
+    </div>
+    <!-- Tab: Pagamentos -->
+    <div id="panel-pagamentos" class="hidden">
+     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-gradient-to-br from-green-900/40 to-green-800/20 border border-green-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-green-300 text-sm">Pagos</p>
+         <p id="total-pagos-mes" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="check-circle" class="w-8 h-8 text-green-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-red-900/40 to-red-800/20 border border-red-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-red-300 text-sm">Pendentes</p>
+         <p id="total-pendentes-mes" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="alert-circle" class="w-8 h-8 text-red-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-blue-900/40 to-blue-800/20 border border-blue-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-blue-300 text-sm">Total Pago</p>
+         <p id="total-valor-pago" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="wallet" class="w-8 h-8 text-blue-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-yellow-900/40 to-yellow-800/20 border border-yellow-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-yellow-300 text-sm">Total Pendente</p>
+         <p id="total-valor-pendente" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="clock" class="w-8 h-8 text-yellow-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="plus" class="w-4 h-4"></i> Registrar Pagamento</h3>
+      <form id="form-pagamento" onsubmit="handleSubmitPagamento(event)" class="space-y-4">
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Aluno *</label><select id="fp-aluno" required onchange="mostrarValorMensalidade()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione um aluno</option></select>
+         <div id="info-mensalidade" class="hidden mt-2 bg-orange-500/20 border border-orange-500/50 rounded-lg p-3 text-orange-300 text-sm">
+          <p>💰 Valor da Mensalidade: <span id="valor-mensalidade-aluno" class="font-bold">R$ 0,00</span></p>
+         </div>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Mês/Ano *</label><input id="fp-mes-ano" type="month" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+        </div>
+       </div>
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Valor (R$) *</label><input id="fp-valor-pagamento" type="number" step="0.01" min="0" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0,00">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Data do Pagamento *</label><input id="fp-data-pagamento" type="date" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+        </div>
+       </div>
+       <div>
+        <label class="text-slate-300 text-sm mb-1 block">Forma de Pagamento</label><select id="fp-forma" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Cartão">Cartão</option><option value="Isenção">Isenção</option><option value="Desconto">Desconto</option></select>
+       </div>
+       <div id="form-pagamento-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" id="btn-submit-pagamento" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="save" class="w-4 h-4"></i> Registrar Pagamento</button><button type="button" id="btn-cancelar-pagamento" onclick="cancelarPagamento()" class="hidden w-full mt-2 px-6 bg-slate-700 hover:bg-slate-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="x" class="w-5 h-5"></i> Cancelar</button>
+      </form>
+     </div>
+     <div class="flex gap-2 flex-wrap mb-6">
+      <button onclick="exportarParaExcel('pagamentos')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button>
+     </div><label class="text-slate-300 text-sm mb-3 block">Filtrar por Matrícula:</label>
+     <div class="flex gap-2 flex-wrap mb-6"><button onclick="setFiltroMatricula('todos')" id="filtro-matricula-todos" class="tab-active px-4 py-2 rounded-lg text-sm font-medium">Todos</button> <button onclick="setFiltroMatricula('ativo')" id="filtro-matricula-ativo" class="tab-inactive px-4 py-2 rounded-lg text-sm font-medium">✅ Ativos</button> <button onclick="setFiltroMatricula('inativo')" id="filtro-matricula-inativo" class="tab-inactive px-4 py-2 rounded-lg text-sm font-medium">❌ Inativos</button>
+     </div><label class="text-slate-300 text-sm mb-2 block">Filtrar por Pagamento:</label>
+     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div><label class="text-slate-300 text-xs mb-2 block">Aluno:</label> <select id="filtro-aluno-pagamento" onchange="renderPagamentos()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm outline-none"><option value="">Todos os alunos</option></select>
+      </div>
+      <div><label class="text-slate-300 text-xs mb-2 block">Status:</label> <select id="filtro-status-pagamento" onchange="renderPagamentos()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm outline-none"><option value="">Todos</option><option value="Pago">✅ Pago</option><option value="Pendente">❌ Pendente</option></select>
+      </div>
+     </div>
+     <div id="pagamentos-list" class="grid gap-4 mt-6"></div>
+     <div id="pagamentos-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       💳
+      </div>
+      <p class="text-slate-400 text-lg">Nenhum pagamento registrado</p>
+     </div>
+    </div>
+    <!-- Tab: Financeiro -->
+    <div id="panel-financeiro" class="hidden">
+     <div class="bg-blue-900/30 border border-blue-500/30 rounded-xl p-4 mb-6 flex items-start gap-3"><i data-lucide="bell" class="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5"></i>
+      <div class="flex-1">
+       <h3 class="text-blue-300 font-semibold mb-2">📱 Lembrete de Vencimento por SMS</h3>
+       <p class="text-blue-200 text-xs mb-3">Automaticamente enviado para o celular do responsável no dia 5 de cada mês para alunos ATIVOS ou INADIMPLENTES</p>
+       <p id="lembrete-status" class="text-blue-200 text-xs mt-3">Sistema de lembretes automáticos ativado ✅</p>
+      </div>
+     </div>
+     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-gradient-to-br from-green-900/40 to-green-800/20 border border-green-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-green-300 text-sm">Alunos Ativos</p>
+         <p id="total-pago" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="check-circle" class="w-8 h-8 text-green-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-red-900/40 to-red-800/20 border border-red-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-red-300 text-sm">Alunos Inativos</p>
+         <p id="total-atraso" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="x-circle" class="w-8 h-8 text-red-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-blue-900/40 to-blue-800/20 border border-blue-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-blue-300 text-sm">Com Desconto</p>
+         <p id="total-isento" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="percent" class="w-8 h-8 text-blue-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-purple-900/40 to-purple-800/20 border border-purple-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-purple-300 text-sm">Alunos Isentos</p>
+         <p id="total-isentos-count" class="text-2xl font-bold text-white mt-1">0</p>
+         <p id="total-isentos-valor" class="text-purple-300 text-xs mt-1">R$ 0,00</p>
+        </div><i data-lucide="gift" class="w-8 h-8 text-purple-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="plus" class="w-4 h-4"></i> Nova Mensalidade</h3>
+      <form id="form-mensalidade" onsubmit="handleSubmitMensalidade(event)" class="space-y-4">
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Aluno *</label><select id="fm-aluno" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione um aluno</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Responsável pelo Pagamento *</label><select id="fm-responsavel" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione um responsável</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Data de Cadastro *</label><input id="fm-data-cadastro" type="date" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Forma de Pagamento</label><select id="fm-forma-pagamento" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Pix">Pix</option><option value="Dinheiro">Dinheiro</option><option value="Cartão">Cartão</option><option value="Isenção">Isenção</option><option value="Desconto">Desconto</option></select>
+        </div>
+       </div>
+       <div>
+        <label class="text-slate-300 text-sm mb-2 block">Valor Base: R$ 60,00</label>
+        <div class="flex gap-2 flex-wrap"><button type="button" onclick="setDesconto(0)" id="desc-0" class="discount-btn active bg-orange-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all">Sem desconto</button> <button type="button" onclick="setDesconto(10)" id="desc-10" class="discount-btn bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-sm font-medium transition-all">-R$ 10</button> <button type="button" onclick="setDesconto(20)" id="desc-20" class="discount-btn bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-sm font-medium transition-all">-R$ 20</button> <button type="button" onclick="setDesconto(30)" id="desc-30" class="discount-btn bg-slate-700 text-slate-300 px-4 py-2 rounded-lg text-sm font-medium transition-all">-R$ 30</button> <button type="button" onclick="setDesconto(60)" id="desc-60" class="discount-btn bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all">💰 Isento</button>
+        </div>
+       </div>
+       <div class="bg-slate-700/50 border border-slate-600 rounded-lg p-3">
+        <p class="text-slate-300 text-sm">Valor Final da Mensalidade: <span id="valor-final" class="text-orange-400 font-bold">R$ 60,00</span></p>
+       </div>
+       <div>
+        <label class="text-slate-300 text-sm mb-1 block">Situação *</label><select id="fm-situacao" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Ativo">✅ Ativo</option><option value="Inativo">❌ Inativo</option></select>
+       </div>
+       <div id="form-mensalidade-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" id="btn-submit-mensalidade" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="save" class="w-4 h-4"></i> Registrar Mensalidade</button><button type="button" id="btn-cancelar-mensalidade" onclick="cancelarMensalidade()" class="hidden w-full mt-2 px-6 bg-slate-700 hover:bg-slate-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="x" class="w-5 h-5"></i> Cancelar</button>
+      </form>
+     </div>
+     <div class="flex gap-2 flex-wrap mb-6">
+      <button onclick="exportarParaExcel('financeiro')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button>
+     </div>
+     <div class="mb-4">
+      <label class="text-slate-300 text-sm mb-2 block">Filtrar por situação:</label>
+      <div class="flex gap-2 flex-wrap"><button onclick="setFiltroFinanceiro('')" id="filtro-todos" class="tab-active px-4 py-2 rounded-lg text-sm font-medium">Todos</button> <button onclick="setFiltroFinanceiro('Ativo')" id="filtro-ativo" class="tab-inactive px-4 py-2 rounded-lg text-sm font-medium">✅ Ativo</button> <button onclick="setFiltroFinanceiro('Inativo')" id="filtro-inativo" class="tab-inactive px-4 py-2 rounded-lg text-sm font-medium">❌ Inativo</button>
+      </div>
+     </div>
+     <div id="mensalidades-list" class="grid gap-4"></div>
+     <div id="mensalidades-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       💳
+      </div>
+      <p class="text-slate-400 text-lg">Nenhuma mensalidade registrada</p>
+     </div>
+    </div>
+    <!-- Tab: Custos -->
+    <div id="panel-custos" class="hidden">
+     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+      <div class="bg-gradient-to-br from-purple-900/40 to-purple-800/20 border border-purple-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-purple-300 text-sm">Total de Custos</p>
+         <p id="total-custos" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="trending-down" class="w-8 h-8 text-purple-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-emerald-900/40 to-emerald-800/20 border border-emerald-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-emerald-300 text-sm">Custos Pagos</p>
+         <p id="custos-pagos" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="check-circle" class="w-8 h-8 text-emerald-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-orange-900/40 to-orange-800/20 border border-orange-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-orange-300 text-sm">Custos Pendentes</p>
+         <p id="custos-pendentes" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="clock" class="w-8 h-8 text-orange-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="plus" class="w-4 h-4"></i> Novo Custo</h3>
+      <form id="form-custo" onsubmit="handleSubmitCusto(event)" class="space-y-4">
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Tipo de Custo *</label><select id="fc-tipo" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione</option><option value="Aluguel">Aluguel</option><option value="Folha de Pagamento">Folha de Pagamento</option><option value="Material">Material</option><option value="Utilitários">Utilitários</option><option value="Manutenção">Manutenção</option><option value="Outro">Outro</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Data *</label><input id="fc-data" type="date" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+        </div>
+       </div>
+       <div>
+        <label class="text-slate-300 text-sm mb-1 block">Descrição *</label><input id="fc-descricao" type="text" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Descrição da despesa">
+       </div>
+       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Valor (R$) *</label><input id="fc-valor" type="number" step="0.01" min="0" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0,00">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Status *</label><select id="fc-status" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Pago">Pago</option><option value="Pendente">Pendente</option></select>
+        </div>
+       </div>
+       <div id="form-custo-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" id="btn-submit-custo" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="save" class="w-4 h-4"></i> Registrar Custo</button><button type="button" id="btn-cancelar-custo" onclick="cancelarCusto()" class="hidden w-full mt-2 px-6 bg-slate-700 hover:bg-slate-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="x" class="w-5 h-5"></i> Cancelar</button>
+      </form>
+     </div>
+     <div class="flex gap-2 flex-wrap mb-6">
+      <button onclick="exportarParaExcel('custos')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button>
+     </div>
+     <div class="mb-4">
+      <label class="text-slate-300 text-sm mb-2 block">Filtros:</label>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+       <div><label class="text-slate-300 text-xs mb-2 block">Por Tipo:</label> <select id="filtro-tipo-custo" onchange="renderCustos()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm outline-none"><option value="">Todos os tipos</option><option value="Aluguel">Aluguel</option><option value="Folha de Pagamento">Folha de Pagamento</option><option value="Material">Material</option><option value="Utilitários">Utilitários</option><option value="Manutenção">Manutenção</option><option value="Outro">Outro</option></select>
+       </div>
+       <div><label class="text-slate-300 text-xs mb-2 block">Por Status:</label> <select id="filtro-status-custo" onchange="renderCustos()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm outline-none"><option value="">Todos</option><option value="Pago">Pago</option><option value="Pendente">Pendente</option></select>
+       </div>
+      </div>
+     </div>
+     <div id="custos-list" class="grid gap-4"></div>
+     <div id="custos-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       📊
+      </div>
+      <p class="text-slate-400 text-lg">Nenhum custo registrado</p>
+     </div>
+    </div>
+    <!-- Tab: Inventário -->
+    <div id="panel-inventario" class="hidden">
+     <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="bg-gradient-to-br from-indigo-900/40 to-indigo-800/20 border border-indigo-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-indigo-300 text-sm">Total de Itens</p>
+         <p id="total-itens-inventario" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="package" class="w-8 h-8 text-indigo-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-cyan-900/40 to-cyan-800/20 border border-cyan-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-cyan-300 text-sm">Valor Total</p>
+         <p id="valor-total-inventario" class="text-2xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="wallet" class="w-8 h-8 text-cyan-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-yellow-900/40 to-yellow-800/20 border border-yellow-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-yellow-300 text-sm">Baixo Estoque</p>
+         <p id="itens-baixo-estoque" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="alert-triangle" class="w-8 h-8 text-yellow-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-emerald-900/40 to-emerald-800/20 border border-emerald-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-emerald-300 text-sm">Categorias</p>
+         <p id="total-categorias" class="text-2xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="tag" class="w-8 h-8 text-emerald-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="plus" class="w-4 h-4"></i> Novo Item</h3>
+       <form id="form-inventario" onsubmit="handleSubmitInventario(event)" class="space-y-4">
+        <div class="grid grid-cols-1 gap-4">
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Nome do Material *</label><input id="fi-material" type="text" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Ex: Bola de Vôlei">
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Categoria *</label><select id="fi-categoria" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="">Selecione</option><option value="Bolas">Bolas</option><option value="Redes">Redes</option><option value="Postes">Postes</option><option value="Equipamentos">Equipamentos</option><option value="Uniformes">Uniformes</option><option value="Proteção">Proteção</option><option value="Limpeza">Limpeza</option><option value="Outro">Outro</option></select>
+         </div>
+         <div class="grid grid-cols-2 gap-3">
+          <div>
+           <label class="text-slate-300 text-sm mb-1 block">Quantidade *</label><input id="fi-quantidade" type="number" min="0" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0">
+          </div>
+          <div>
+           <label class="text-slate-300 text-sm mb-1 block">Qtd. Mínima *</label><input id="fi-quantidade-minima" type="number" min="0" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0">
+          </div>
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Valor Unitário (R$) *</label><input id="fi-valor-unitario" type="number" step="0.01" min="0" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0,00">
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Fornecedor</label><input id="fi-fornecedor" type="text" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Nome do fornecedor">
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Localização</label><input id="fi-localizacao" type="text" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Prateleira/Local">
+         </div>
+         <div>
+          <label class="text-slate-300 text-sm mb-1 block">Data de Entrada *</label><input id="fi-data-entrada" type="date" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+         </div>
+        </div>
+        <div id="form-inventario-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" id="btn-submit-inventario" class="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="save" class="w-4 h-4"></i> Adicionar Material</button><button type="button" id="btn-cancelar-inventario" onclick="cancelarInventario()" class="hidden w-full mt-2 px-6 bg-slate-700 hover:bg-slate-600 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="x" class="w-5 h-5"></i> Cancelar</button>
+       </form>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-red-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="minus" class="w-4 h-4"></i> Baixa de Material</h3>
+       <form id="form-baixa" onsubmit="handleSubmitBaixa(event)" class="space-y-4">
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Material *</label><select id="fb-material" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" onchange="atualizarDetalhesMateria()"><option value="">Selecione um material</option></select>
+        </div>
+        <div id="detalhes-material" class="bg-slate-700/50 border border-slate-600 rounded-lg p-3 hidden">
+         <p class="text-slate-300 text-xs">Estoque Atual: <span id="estoque-atual" class="text-cyan-400 font-bold">0</span></p>
+         <p class="text-slate-300 text-xs mt-1">Valor Unitário: R$ <span id="valor-unitario-atual" class="text-cyan-400 font-bold">0,00</span></p>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Quantidade a Remover *</label><input id="fb-quantidade" type="number" min="1" required class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="0" oninput="calcularTotalBaixa()">
+        </div>
+        <div id="total-baixa-info" class="bg-red-500/20 border border-red-500/50 rounded-lg p-3 hidden">
+         <p class="text-red-300 text-sm">Total da Baixa: R$ <span id="total-baixa-valor" class="font-bold">0,00</span></p>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Motivo da Baixa</label><select id="fb-motivo" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"><option value="Uso em Treinamento">Uso em Treinamento</option><option value="Danificado">Danificado</option><option value="Perda/Roubo">Perda/Roubo</option><option value="Devolução">Devolução</option><option value="Outro">Outro</option></select>
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-1 block">Observações</label><textarea id="fb-observacoes" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none" placeholder="Detalhes adicionais..." rows="2"></textarea>
+        </div>
+        <div id="form-baixa-error" class="hidden bg-red-500/20 border border-red-500/50 rounded-lg p-3 text-red-300 text-sm"></div><button type="submit" id="btn-submit-baixa" class="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 rounded-lg transition-all flex items-center justify-center gap-2"><i data-lucide="trash-2" class="w-4 h-4"></i> Registrar Baixa</button>
+       </form>
+      </div>
+     </div>
+     <div class="flex gap-2 flex-wrap mb-6">
+      <button onclick="exportarParaExcel('inventario')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition-all"><i data-lucide="download" class="w-4 h-4"></i> Exportar</button>
+     </div>
+     <div class="mb-4">
+      <label class="text-slate-300 text-sm mb-2 block">Filtros:</label>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+       <div><label class="text-slate-300 text-xs mb-2 block">Por Categoria:</label> <select id="filtro-categoria-inventario" onchange="renderInventario()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm outline-none"><option value="">Todas as categorias</option><option value="Bolas">Bolas</option><option value="Redes">Redes</option><option value="Postes">Postes</option><option value="Equipamentos">Equipamentos</option><option value="Uniformes">Uniformes</option><option value="Proteção">Proteção</option><option value="Limpeza">Limpeza</option><option value="Outro">Outro</option></select>
+       </div>
+       <div><label class="text-slate-300 text-xs mb-2 block">Por Status:</label> <select id="filtro-status-inventario" onchange="renderInventario()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm outline-none"><option value="">Todos</option><option value="Disponível">Disponível</option><option value="Baixo">Baixo Estoque</option></select>
+       </div>
+      </div>
+     </div>
+     <div id="inventario-list" class="grid gap-4"></div>
+     <div id="inventario-empty" class="text-center py-16">
+      <div class="text-5xl mb-4">
+       📦
+      </div>
+      <p class="text-slate-400 text-lg">Nenhum material no inventário</p>
+     </div>
+    </div>
+    <!-- Tab: Relatórios -->
+    <div id="panel-dashboard" class="">
+     <div class="mb-6">
+      <h2 class="text-2xl font-bold text-white mb-2 flex items-center gap-2"><i data-lucide="layout-dashboard" class="w-6 h-6"></i> Dashboard</h2>
+      <p class="text-slate-400">Blocos de informa??o e vis?o geral para an?lise</p>
+     </div>
+     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
+      <div class="bg-gradient-to-br from-blue-900/40 to-blue-800/20 border border-blue-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-blue-300 text-sm">Total de Alunos</p>
+         <p id="rel-total-alunos" class="text-3xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="users" class="w-8 h-8 text-blue-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-green-900/40 to-green-800/20 border border-green-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-green-300 text-sm">Receita Recebida</p>
+         <p id="rel-receita-recebida" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="check-circle" class="w-8 h-8 text-green-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-yellow-900/40 to-yellow-800/20 border border-yellow-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-yellow-300 text-sm">Receita Pendente</p>
+         <p id="rel-receita-pendente" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="clock" class="w-8 h-8 text-yellow-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-orange-900/40 to-orange-800/20 border border-orange-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-orange-300 text-sm">Despesas Total</p>
+         <p id="rel-despesas-total" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="trending-down" class="w-8 h-8 text-orange-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-purple-900/40 to-purple-800/20 border border-purple-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-purple-300 text-sm">Saldo Líquido</p>
+         <p id="rel-saldo-total" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="wallet" class="w-8 h-8 text-purple-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="users" class="w-4 h-4"></i> Resumo de Alunos</h3>
+       <div class="space-y-3">
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">✅ Alunos Ativos</span> <span id="rel-alunos-ativos" class="text-white font-bold text-lg">0</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">❌ Alunos Inativos</span> <span id="rel-alunos-inativos" class="text-white font-bold text-lg">0</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">💰 Alunos Isentos</span> <span id="rel-alunos-isentos" class="text-white font-bold text-lg">0</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">⚠️ Alunos em Atraso</span> <span id="rel-alunos-atraso" class="text-white font-bold text-lg">0</span>
+        </div>
+       </div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="wallet" class="w-4 h-4"></i> Resumo Financeiro</h3>
+       <div class="space-y-3">
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">✅ Receita de Mensalidades (Recebida)</span> <span id="rel-receita-mensalidades-recebida" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">⏳ Receita de Mensalidades (Pendente)</span> <span id="rel-receita-mensalidades-pendente" class="text-white font-bold text-lg text-yellow-400">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">🎁 Receita de Patrocinadores</span> <span id="rel-receita-patrocinadores" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">📊 Total de Custos</span> <span id="rel-total-custos" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-blue-500/20 border border-blue-500/50 rounded-lg">
+         <span class="text-blue-300 font-semibold">Lucro/Prejuízo</span> <span id="rel-lucro-prejuizo" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+       </div>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <div class="flex items-center justify-between mb-4">
+       <h3 class="text-orange-400 font-semibold flex items-center gap-2"><i data-lucide="download" class="w-4 h-4"></i> Exportar Relatórios</h3>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+       <button onclick="exportarRelatorioPDF('completo')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-text" class="w-4 h-4"></i> Relatório Completo PDF</button> <button onclick="exportarRelatorioExcel('completo')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Relatório Completo Excel</button> <button onclick="exportarRelatorioPDF('financeiro')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-text" class="w-4 h-4"></i> Financeiro PDF</button> <button onclick="exportarRelatorioExcel('financeiro')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Financeiro Excel</button> <button onclick="exportarRelatorioPDF('alunos')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-text" class="w-4 h-4"></i> Alunos PDF</button> <button onclick="exportarRelatorioExcel('alunos')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Alunos Excel</button>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="filter" class="w-4 h-4"></i> Filtrar por Período</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+       <div>
+        <label class="text-slate-300 text-sm mb-2 block">Tipo de Relatório</label> <select id="filtro-tipo-relatorio" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"> <option value="geral">📊 Visão Geral</option> <option value="financeiro">💰 Financeiro</option> <option value="pagamentos">💳 Pagamentos</option> <option value="alunos">👥 Alunos</option> <option value="custos">📉 Custos</option> <option value="patrocinadores">🎁 Patrocinadores</option> <option value="inventario">📦 Inventário</option> </select>
+       </div>
+       <div>
+        <label class="text-slate-300 text-sm mb-2 block">Tipo de Período</label> <select id="filtro-periodo" onchange="alternarFiltroDataRelatorio(); atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"> <option value="todos">🗓️ Todo o período</option> <option value="mensal">📅 Mensal</option> <option value="trimestral">📊 Trimestral</option> <option value="anual">📈 Anual</option> <option value="personalizado">🗓️ Personalizado</option> </select>
+       </div>
+       <div id="filtro-data-unica">
+        <label class="text-slate-300 text-sm mb-2 block">Selecione a Data</label> <input id="filtro-data" type="month" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+       </div>
+       <div id="filtro-datas-personalizadas" class="hidden grid grid-cols-2 gap-2 md:col-span-2 lg:col-span-2">
+        <div>
+         <label class="text-slate-300 text-sm mb-2 block">Data inicial</label><input id="filtro-data-inicial" type="date" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2.5 text-white text-sm outline-none">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-2 block">Data final</label><input id="filtro-data-final" type="date" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2.5 text-white text-sm outline-none">
+        </div>
+       </div>
+       <div class="flex items-end gap-2">
+        <button onclick="atualizarRelatoriosPeriodo()" class="flex-1 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2.5 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="search" class="w-4 h-4"></i> Aplicar filtros</button> <button onclick="resetarFiltrosRelatorio()" class="bg-slate-600 hover:bg-slate-500 text-white px-4 py-2.5 rounded-lg text-sm font-medium transition-all" title="Limpar filtros"><i data-lucide="x" class="w-4 h-4"></i></button>
+       </div>
+      </div>
+      <div class="bg-slate-700/50 border border-slate-600 rounded-lg p-3">
+       <p class="text-slate-300 text-sm">📋 Período: <span id="periodo-descricao" class="text-orange-400 font-bold">Todo o período</span></p>
+      </div>
+     </div>
+     <div class="bg-blue-900/30 border border-blue-500/30 rounded-xl p-4 flex items-start gap-3"><i data-lucide="info" class="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5"></i>
+      <div class="flex-1">
+       <h3 class="text-blue-300 font-semibold mb-2">📊 Sobre os Relatórios Executivos</h3>
+       <p class="text-blue-200 text-sm">Estes relatórios consolidam todas as informações da escolinha: alunos, pagamentos, patrocinadores, materiais e custos. Perfeito para apresentações ao CEO e tomada de decisões estratégicas.</p>
+      </div>
+     </div>
+
+<div id="panel-relatorios" class="hidden">
+     <div class="mb-6">
+      <h2 class="text-2xl font-bold text-white mb-2 flex items-center gap-2"><i data-lucide="file-text" class="w-6 h-6"></i> Relatórios</h2>
+      <p class="text-slate-400">Relatórios para consulta, exporta??o e impress?o/PDF (use os filtros do Dashboard)</p>
+     </div>
+     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-8">
+      <div class="bg-gradient-to-br from-blue-900/40 to-blue-800/20 border border-blue-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-blue-300 text-sm">Total de Alunos</p>
+         <p id="rel-total-alunos" class="text-3xl font-bold text-white mt-1">0</p>
+        </div><i data-lucide="users" class="w-8 h-8 text-blue-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-green-900/40 to-green-800/20 border border-green-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-green-300 text-sm">Receita Recebida</p>
+         <p id="rel-receita-recebida" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="check-circle" class="w-8 h-8 text-green-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-yellow-900/40 to-yellow-800/20 border border-yellow-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-yellow-300 text-sm">Receita Pendente</p>
+         <p id="rel-receita-pendente" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="clock" class="w-8 h-8 text-yellow-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-orange-900/40 to-orange-800/20 border border-orange-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-orange-300 text-sm">Despesas Total</p>
+         <p id="rel-despesas-total" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="trending-down" class="w-8 h-8 text-orange-400"></i>
+       </div>
+      </div>
+      <div class="bg-gradient-to-br from-purple-900/40 to-purple-800/20 border border-purple-500/30 rounded-xl p-4 card-glow">
+       <div class="flex items-center justify-between">
+        <div>
+         <p class="text-purple-300 text-sm">Saldo Líquido</p>
+         <p id="rel-saldo-total" class="text-3xl font-bold text-white mt-1">R$ 0,00</p>
+        </div><i data-lucide="wallet" class="w-8 h-8 text-purple-400"></i>
+       </div>
+      </div>
+     </div>
+     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="users" class="w-4 h-4"></i> Resumo de Alunos</h3>
+       <div class="space-y-3">
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">✅ Alunos Ativos</span> <span id="rel-alunos-ativos" class="text-white font-bold text-lg">0</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">❌ Alunos Inativos</span> <span id="rel-alunos-inativos" class="text-white font-bold text-lg">0</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">💰 Alunos Isentos</span> <span id="rel-alunos-isentos" class="text-white font-bold text-lg">0</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">⚠️ Alunos em Atraso</span> <span id="rel-alunos-atraso" class="text-white font-bold text-lg">0</span>
+        </div>
+       </div>
+      </div>
+      <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow">
+       <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="wallet" class="w-4 h-4"></i> Resumo Financeiro</h3>
+       <div class="space-y-3">
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">✅ Receita de Mensalidades (Recebida)</span> <span id="rel-receita-mensalidades-recebida" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">⏳ Receita de Mensalidades (Pendente)</span> <span id="rel-receita-mensalidades-pendente" class="text-white font-bold text-lg text-yellow-400">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">🎁 Receita de Patrocinadores</span> <span id="rel-receita-patrocinadores" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-slate-700/50 rounded-lg">
+         <span class="text-slate-300">📊 Total de Custos</span> <span id="rel-total-custos" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+        <div class="flex justify-between items-center p-3 bg-blue-500/20 border border-blue-500/50 rounded-lg">
+         <span class="text-blue-300 font-semibold">Lucro/Prejuízo</span> <span id="rel-lucro-prejuizo" class="text-white font-bold text-lg">R$ 0,00</span>
+        </div>
+       </div>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <div class="flex items-center justify-between mb-4">
+       <h3 class="text-orange-400 font-semibold flex items-center gap-2"><i data-lucide="download" class="w-4 h-4"></i> Exportar Relatórios</h3>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+       <button onclick="exportarRelatorioPDF('completo')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-text" class="w-4 h-4"></i> Relatório Completo PDF</button> <button onclick="exportarRelatorioExcel('completo')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Relatório Completo Excel</button> <button onclick="exportarRelatorioPDF('financeiro')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-text" class="w-4 h-4"></i> Financeiro PDF</button> <button onclick="exportarRelatorioExcel('financeiro')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Financeiro Excel</button> <button onclick="exportarRelatorioPDF('alunos')" class="bg-red-600 hover:bg-red-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-text" class="w-4 h-4"></i> Alunos PDF</button> <button onclick="exportarRelatorioExcel('alunos')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> Alunos Excel</button>
+      </div>
+     </div>
+     <div class="bg-slate-800 rounded-xl p-5 border border-slate-700 card-glow mb-6">
+      <h3 class="text-orange-400 font-semibold mb-4 flex items-center gap-2"><i data-lucide="filter" class="w-4 h-4"></i> Filtrar por Período</h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+       <div>
+        <label class="text-slate-300 text-sm mb-2 block">Tipo de Relatório</label> <select id="filtro-tipo-relatorio" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"> <option value="geral">📊 Visão Geral</option> <option value="financeiro">💰 Financeiro</option> <option value="pagamentos">💳 Pagamentos</option> <option value="alunos">👥 Alunos</option> <option value="custos">📉 Custos</option> <option value="patrocinadores">🎁 Patrocinadores</option> <option value="inventario">📦 Inventário</option> </select>
+       </div>
+       <div>
+        <label class="text-slate-300 text-sm mb-2 block">Tipo de Período</label> <select id="filtro-periodo" onchange="alternarFiltroDataRelatorio(); atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none"> <option value="todos">🗓️ Todo o período</option> <option value="mensal">📅 Mensal</option> <option value="trimestral">📊 Trimestral</option> <option value="anual">📈 Anual</option> <option value="personalizado">🗓️ Personalizado</option> </select>
+       </div>
+       <div id="filtro-data-unica">
+        <label class="text-slate-300 text-sm mb-2 block">Selecione a Data</label> <input id="filtro-data" type="month" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-4 py-2.5 text-white text-sm outline-none">
+       </div>
+       <div id="filtro-datas-personalizadas" class="hidden grid grid-cols-2 gap-2 md:col-span-2 lg:col-span-2">
+        <div>
+         <label class="text-slate-300 text-sm mb-2 block">Data inicial</label><input id="filtro-data-inicial" type="date" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2.5 text-white text-sm outline-none">
+        </div>
+        <div>
+         <label class="text-slate-300 text-sm mb-2 block">Data final</label><input id="filtro-data-final" type="date" onchange="atualizarRelatoriosPeriodo()" class="input-field w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2.5 text-white text-sm outline-none">
+        </div>
+       </div>
+       <div class="flex items-end gap-2">
+        <button onclick="atualizarRelatoriosPeriodo()" class="flex-1 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2.5 rounded-lg text-sm font-medium flex items-center justify-center gap-2 transition-all"><i data-lucide="search" class="w-4 h-4"></i> Aplicar filtros</button> <button onclick="resetarFiltrosRelatorio()" class="bg-slate-600 hover:bg-slate-500 text-white px-4 py-2.5 rounded-lg text-sm font-medium transition-all" title="Limpar filtros"><i data-lucide="x" class="w-4 h-4"></i></button>
+       </div>
+      </div>
+      <div class="bg-slate-700/50 border border-slate-600 rounded-lg p-3">
+       <p class="text-slate-300 text-sm">📋 Período: <span id="periodo-descricao" class="text-orange-400 font-bold">Todo o período</span></p>
+      </div>
+     </div>
+     <div class="bg-blue-900/30 border border-blue-500/30 rounded-xl p-4 flex items-start gap-3"><i data-lucide="info" class="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5"></i>
+      <div class="flex-1">
+       <h3 class="text-blue-300 font-semibold mb-2">📊 Sobre os Relatórios Executivos</h3>
+       <p class="text-blue-200 text-sm">Estes relatórios consolidam todas as informações da escolinha: alunos, pagamentos, patrocinadores, materiais e custos. Perfeito para apresentações ao CEO e tomada de decisões estratégicas.</p>
+      </div>
+     </div>
+    </div>
+   </main>
+  </div>
+     </main>
+  </div>
+  <script>
+// Sistema Escolinha do Mago de Vôlei - lógica local (localStorage via data-sdk-shim.js)
+let allData = [];
+let deleteConfirmId = null;
+let descontoAtual = 0;
+let filtroFinanceiroAtual = '';
+let filtroMatriculaAtual = 'todos';
+let editingId = null;
+let editingPatrocinadorId = null;
+let editingMensalidadeId = null;
+let editingCustoId = null;
+let editingPagamentoId = null;
+let editingInventarioId = null;
+const defaultConfig = { app_title: 'Escolinha do Mago de Vôlei' };
+
+const dataHandler = {
+  onDataChanged(data) {
+    allData = data || [];
+    renderAlunos();
+    renderPatrocinadores();
+    renderMensalidades();
+    renderCustos();
+    renderPagamentos();
+    renderInventario();
+    renderCaixa();
+    renderRelatorios();
+  }
+};
+
+function formatarData(dataISO) {
+  if (!dataISO) return '';
+  const parts = String(dataISO).split('T')[0].split('-');
+  if (parts.length !== 3) return dataISO;
+  const [ano, mes, dia] = parts;
+  return `${dia}/${mes}/${ano}`;
+}
+function calcularIdade(dataISO) {
+  if (!dataISO) return '';
+  const [ano,mes,dia] = String(dataISO).split('T')[0].split('-').map(Number);
+  if (!ano || !mes || !dia) return '';
+  const hoje = new Date();
+  let idade = hoje.getFullYear() - ano;
+  const m = (hoje.getMonth()+1) - mes;
+  if (m < 0 || (m === 0 && hoje.getDate() < dia)) idade--;
+  return idade >= 0 ? String(idade) : '';
+}
+function atualizarIdadeCadastro() {
+  const nasc = document.getElementById('f-nascimento');
+  const idadeEl = document.getElementById('f-idade');
+  if (!idadeEl) return;
+  const idade = calcularIdade(nasc ? nasc.value : '');
+  idadeEl.value = idade ? (idade + (Number(idade) === 1 ? ' ano' : ' anos')) : '';
+}
+function hojeISO() { return new Date().toISOString().split('T')[0]; }
+function mesAtualISO() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+function moeda(v) { return 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function parseNum(v) { const n = parseFloat(v); return isNaN(n) ? 0 : n; }
+function escapeHtml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+function maskCPF(el) {
+  let v = el.value.replace(/\D/g, '').slice(0, 11);
+  if (v.length > 9) v = v.replace(/(\d{3})(\d{3})(\d{3})(\d{1,2})/, '$1.$2.$3-$4');
+  else if (v.length > 6) v = v.replace(/(\d{3})(\d{3})(\d{1,3})/, '$1.$2.$3');
+  else if (v.length > 3) v = v.replace(/(\d{3})(\d{1,3})/, '$1.$2');
+  el.value = v;
+}
+function maskTelefone(el) {
+  let v = el.value.replace(/\D/g, '').slice(0, 11);
+  if (v.length > 10) v = v.replace(/(\d{2})(\d{1})(\d{4})(\d{4})/, '($1) $2 $3-$4');
+  else if (v.length > 6) v = v.replace(/(\d{2})(\d{4})(\d{0,4})/, '($1) $2-$3');
+  else if (v.length > 2) v = v.replace(/(\d{2})(\d{0,5})/, '($1) $2');
+  else if (v.length > 0) v = '(' + v;
+  el.value = v;
+}
+function showToast(msg, type = 'success') {
+  const c = document.getElementById('toast-container');
+  const t = document.createElement('div');
+  t.className = `toast px-4 py-3 rounded-lg text-sm font-medium shadow-lg ${type === 'success' ? 'bg-green-600 text-white border-green-400' : 'bg-red-600 text-white border-red-400'}`;
+  t.textContent = msg;
+  c.appendChild(t);
+  setTimeout(() => t.remove(), 3000);
+}
+
+function switchTab(tab) {
+  ['alunos','cadastro','caixa','financeiro','pagamentos','custos','patrocinadores','inventario','dashboard','relatorios'].forEach(t => {
+    const panel = document.getElementById(`panel-${t}`);
+    if (panel) panel.classList.toggle('hidden', t !== tab);
+    const btn = document.getElementById(`tab-${t}`);
+    if (btn) btn.className = t === tab
+      ? 'tab-active px-4 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-all flex items-center gap-2'
+      : 'tab-inactive px-4 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-all flex items-center gap-2';
+  });
+  if (tab === 'financeiro') { populateAlunoSelect(); carregarConfiguracao(); renderMensalidades(); }
+  if (tab === 'custos') renderCustos();
+  if (tab === 'pagamentos') { populateAlunoSelectPagamentos(); renderPagamentos(); }
+  if (tab === 'inventario') { renderInventario(); popularSelectMaterialBaixa(); }
+  if (tab === 'caixa') renderCaixa();
+  if (tab === 'dashboard' || tab === 'relatorios') renderRelatorios();
+  try { lucide.createIcons(); } catch(e){}
+}
+
+function togglePatrocinadorForm() {
+  const el = document.getElementById('form-patrocinador-wrapper');
+  if (el) el.classList.toggle('hidden');
+}
+
+function getRecordType(record) { return record.type || record.record_type || ''; }
+function getAlunos() { return allData.filter(d => getRecordType(d) === 'aluno'); }
+function getPatrocinadores() { return allData.filter(d => getRecordType(d) === 'patrocinador'); }
+function getMensalidades() { return allData.filter(d => getRecordType(d) === 'mensalidade'); }
+function getCustos() { return allData.filter(d => getRecordType(d) === 'custo'); }
+function getPagamentos() { return allData.filter(d => getRecordType(d) === 'pagamento'); }
+function getInventario() { return allData.filter(d => getRecordType(d) === 'inventario'); }
+function getCaixas() { return allData.filter(d => getRecordType(d) === 'caixa'); }
+
+/* ---------- ALUNOS ---------- */
+function renderAlunos() {
+  const alunos = getAlunos();
+  const search = (document.getElementById('search-alunos')?.value || '').toLowerCase();
+  const filtered = alunos.filter(a => (a.nome || '').toLowerCase().includes(search));
+  const list = document.getElementById('alunos-list');
+  const empty = document.getElementById('alunos-empty');
+  const count = document.getElementById('alunos-count');
+  if (count) count.textContent = `${alunos.length} aluno${alunos.length !== 1 ? 's' : ''}`;
+  if (!list) return;
+  if (filtered.length === 0) { list.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
+  if (empty) empty.classList.add('hidden');
+  list.innerHTML = filtered.map(a => {
+    const actions = deleteConfirmId === a.__backendId
+      ? `<button onclick="confirmDelete('${a.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
+      : `<button onclick="editarAluno('${a.__backendId}')" class="text-slate-400 hover:text-orange-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i></button><button onclick="clonarAluno('${a.__backendId}')" class="text-slate-400 hover:text-blue-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Clonar"><i data-lucide="copy" class="w-4 h-4"></i></button><button onclick="startDelete('${a.__backendId}')" class="text-slate-400 hover:text-red-400 transition-colors p-1.5 hover:bg-slate-700 rounded" title="Deletar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 hover:border-orange-500/30 transition-all">
+      <div class="flex justify-between items-start gap-4">
+        <div class="flex-1 cursor-pointer hover:bg-slate-700/30 p-2 rounded transition-all" onclick="editarAluno('${a.__backendId}')">
+          <h3 class="text-white font-semibold">${escapeHtml(a.nome)}</h3>
+          <div class="flex gap-2 flex-wrap mt-1 mb-2">${a.categoria_aluno ? `<span class="inline-block bg-orange-500/20 text-orange-300 px-2 py-1 rounded text-xs">?? ${escapeHtml(a.categoria_aluno)}</span>` : ''}${a.etapa ? `<span class="inline-block bg-blue-500/20 text-blue-300 px-2 py-1 rounded text-xs">Etapa: ${escapeHtml(a.etapa)}</span>` : ''}</div>
+          <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-slate-400">
+            ${a.cpf ? `<span>CPF: ${escapeHtml(a.cpf)}</span>` : ''} ${a.telefone ? `<span>Tel: ${escapeHtml(a.telefone)}</span>` : ''} ${a.data_nascimento ? `<span>Nasc: ${formatarData(a.data_nascimento)}</span>` : ''}
+          </div>
+          ${a.responsavel_nome ? `<p class="mt-2 text-xs text-orange-300">Responsável: ${escapeHtml(a.responsavel_nome)} ${a.responsavel_parentesco ? '(' + escapeHtml(a.responsavel_parentesco) + ')' : ''} ${a.responsavel_telefone ? ' • ' + escapeHtml(a.responsavel_telefone) : ''}</p>` : ''}
+        </div>
+        <div class="flex gap-2 flex-shrink-0">${actions}</div>
+      </div>
+    </div>`;
+  }).join('');
+  try { lucide.createIcons(); } catch(e){}
+}
+
+async function handleSubmitAluno(e) {
+  e.preventDefault();
+  const err = document.getElementById('form-error');
+  err.classList.add('hidden');
+  const nome = document.getElementById('f-nome').value.trim();
+  const respNome = document.getElementById('f-resp-nome').value.trim();
+  const respTel = document.getElementById('f-resp-telefone').value.trim();
+  if (!nome || !respNome || !respTel) { err.textContent = 'Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  const btn = document.getElementById('btn-submit');
+  btn.disabled = true; btn.textContent = 'Salvando...';
+  const payload = {
+    type: 'aluno', record_type: 'aluno',
+    nome,
+    categoria_aluno: document.getElementById('f-categoria').value,
+    etapa: document.getElementById('f-etapa') ? document.getElementById('f-etapa').value : '',
+    data_nascimento: document.getElementById('f-nascimento').value,
+    rg: document.getElementById('f-rg').value.trim(),
+    cpf: document.getElementById('f-cpf').value.trim(),
+    telefone: document.getElementById('f-telefone').value.trim(),
+    email: document.getElementById('f-email').value.trim(),
+    instagram: document.getElementById('f-instagram') ? document.getElementById('f-instagram').value.trim() : '',
+    escola: document.getElementById('f-escola') ? document.getElementById('f-escola').value.trim() : '',
+    serie: document.getElementById('f-serie') ? document.getElementById('f-serie').value.trim() : '',
+    endereco: document.getElementById('f-endereco').value.trim(),
+    numero: document.getElementById('f-numero').value.trim(),
+    bairro: document.getElementById('f-bairro').value.trim(),
+    responsavel_nome: respNome,
+    responsavel_cpf: document.getElementById('f-resp-cpf').value.trim(),
+    responsavel_telefone: respTel,
+    responsavel_parentesco: document.getElementById('f-resp-parentesco').value,
+    responsavel_papel: document.getElementById('f-resp-papel').value,
+    updated_at: new Date().toISOString()
+  };
+  let res;
+  if (editingId) {
+    const existing = allData.find(d => d.__backendId === editingId);
+    res = await window.dataSdk.update(Object.assign({}, existing, payload));
+  } else {
+    payload.created_at = new Date().toISOString();
+    res = await window.dataSdk.create(payload);
+  }
+  btn.disabled = false; btn.innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Salvar Aluno'; try{lucide.createIcons();}catch(e){}
+  if (res && res.isOk) {
+    showToast(editingId ? 'Aluno atualizado!' : 'Aluno cadastrado!');
+    document.getElementById('form-aluno').reset(); const idadeEl=document.getElementById('f-idade'); if(idadeEl) idadeEl.value='';
+    editingId = null;
+    document.getElementById('btn-cancelar-edicao').classList.add('hidden');
+    switchTab('alunos');
+  } else {
+    err.textContent = 'Erro ao salvar. Tente novamente.'; err.classList.remove('hidden');
+  }
+}
+function editarAluno(id) {
+  const a = allData.find(d => d.__backendId === id); if (!a) return;
+  editingId = id;
+  document.getElementById('f-nome').value = a.nome || '';
+  document.getElementById('f-categoria').value = a.categoria_aluno || '';
+  const etapaEl = document.getElementById('f-etapa'); if (etapaEl) etapaEl.value = a.etapa || '';
+  document.getElementById('f-nascimento').value = a.data_nascimento || '';
+  document.getElementById('f-rg').value = a.rg || '';
+  document.getElementById('f-cpf').value = a.cpf || '';
+  document.getElementById('f-telefone').value = a.telefone || '';
+  document.getElementById('f-email').value = a.email || '';
+  if (document.getElementById('f-instagram')) document.getElementById('f-instagram').value = a.instagram || '';
+  if (document.getElementById('f-escola')) document.getElementById('f-escola').value = a.escola || '';
+  if (document.getElementById('f-serie')) document.getElementById('f-serie').value = a.serie || '';
+  if (typeof atualizarIdadeCadastro === 'function') atualizarIdadeCadastro();
+  document.getElementById('f-endereco').value = a.endereco || '';
+  document.getElementById('f-numero').value = a.numero || '';
+  document.getElementById('f-bairro').value = a.bairro || '';
+  document.getElementById('f-resp-nome').value = a.responsavel_nome || '';
+  document.getElementById('f-resp-cpf').value = a.responsavel_cpf || '';
+  document.getElementById('f-resp-telefone').value = a.responsavel_telefone || '';
+  document.getElementById('f-resp-parentesco').value = a.responsavel_parentesco || '';
+  document.getElementById('f-resp-papel').value = a.responsavel_papel || '';
+  document.getElementById('btn-cancelar-edicao').classList.remove('hidden');
+  document.getElementById('btn-submit').innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Atualizar Aluno';
+  try{lucide.createIcons();}catch(e){}
+  switchTab('cadastro');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function cancelarEdicao() {
+  editingId = null;
+  document.getElementById('form-aluno').reset();
+  document.getElementById('btn-cancelar-edicao').classList.add('hidden');
+  document.getElementById('btn-submit').innerHTML = '<i data-lucide="save" class="w-5 h-5"></i> Salvar Aluno';
+  try{lucide.createIcons();}catch(e){}
+}
+async function clonarAluno(id) {
+  const a = allData.find(d => d.__backendId === id); if (!a) return;
+  const copia = Object.assign({}, a, { nome: (a.nome || '') + ' (Cópia)', created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  delete copia.__backendId;
+  const res = await window.dataSdk.create(copia);
+  if (res && res.isOk) showToast('Aluno clonado!'); else showToast('Erro ao clonar.', 'error');
+}
+function startDelete(id) { deleteConfirmId = id; renderAllCurrent(); }
+function cancelDelete() { deleteConfirmId = null; renderAllCurrent(); }
+async function confirmDelete(id) {
+  const rec = allData.find(d => d.__backendId === id); if (!rec) return;
+  const res = await window.dataSdk.delete(rec);
+  deleteConfirmId = null;
+  if (res && res.isOk) showToast('Registro excluído.'); else showToast('Erro ao excluir.', 'error');
+}
+function renderAllCurrent() { renderAlunos(); renderPatrocinadores(); renderMensalidades(); renderCustos(); renderPagamentos(); renderInventario(); renderCaixa(); renderRelatorios(); popularSelectMaterialBaixa(); }
+
+/* ---------- PAGAMENTOS ---------- */
+function populateAlunoSelectPagamentos() {
+  const sel = document.getElementById('fp-aluno');
+  const filtro = document.getElementById('filtro-aluno-pagamento');
+  const alunos = getAlunos();
+  // Regra: só ficam disponíveis para lançamento de pagamento os alunos que têm mensalidade lançada no Financeiro
+  const mensalidades = getMensalidades();
+  const alunosComMensalidadeIds = new Set(mensalidades.map(m => m.aluno_id).filter(Boolean));
+  const alunosPagaveis = alunos.filter(a => alunosComMensalidadeIds.has(a.__backendId));
+
+  if (sel) {
+    const current = sel.value;
+    if (alunosPagaveis.length === 0) {
+      sel.innerHTML = '<option value="">Nenhum aluno com mensalidade no Financeiro</option>';
+    } else {
+      sel.innerHTML = '<option value="">Selecione um aluno (com mensalidade lançada)</option>' + alunosPagaveis.map(a => `<option value="${a.__backendId}">${escapeHtml(a.nome)}</option>`).join('');
+    }
+    // preserva seleção atual se ainda for válido (ex: editando)
+    if (current && alunosPagaveis.some(a => a.__backendId === current)) sel.value = current;
+  }
+  if (filtro) {
+    const current = filtro.value;
+    filtro.innerHTML = '<option value="">Todos os alunos</option>' + alunos.map(a => `<option value="${a.__backendId}">${escapeHtml(a.nome)}</option>`).join('');
+    filtro.value = current;
+  }
+}
+function getMensalidadeDoAluno(alunoId) {
+  // prefer active mensalidade for aluno
+  const ms = getMensalidades().filter(m => m.aluno_id === alunoId);
+  return ms.find(m => m.situacao === 'Ativo') || ms[0] || null;
+}
+function mostrarValorMensalidade() {
+  const alunoId = document.getElementById('fp-aluno').value;
+  const info = document.getElementById('info-mensalidade');
+  const valEl = document.getElementById('valor-mensalidade-aluno');
+  const inputVal = document.getElementById('fp-valor-pagamento');
+  const m = alunoId ? getMensalidadeDoAluno(alunoId) : null;
+  if (m) {
+    info.classList.remove('hidden');
+    const v = parseNum(m.valor_final ?? 60);
+    valEl.textContent = moeda(v);
+    if (inputVal && !inputVal.value) inputVal.value = v.toFixed(2);
+  } else {
+    info.classList.add('hidden');
+    if (valEl) valEl.textContent = 'R$ 0,00';
+  }
+}
+async function handleSubmitPagamento(e) {
+  e.preventDefault();
+  const err = document.getElementById('form-pagamento-error'); err.classList.add('hidden');
+  const alunoId = document.getElementById('fp-aluno').value;
+  const mesAno = document.getElementById('fp-mes-ano').value;
+  const valor = parseNum(document.getElementById('fp-valor-pagamento').value);
+  const dataPag = document.getElementById('fp-data-pagamento').value;
+  if (!alunoId || !mesAno || !dataPag) { err.textContent = 'Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  // Regra: pagamento só pode ser lançado quando existir mensalidade lançada no Financeiro para o aluno
+  const mensalidade = getMensalidades().find(m => m.aluno_id === alunoId);
+  if (!mensalidade && !editingPagamentoId) {
+    err.textContent = 'Não é possível registrar pagamento: este aluno não possui mensalidade lançada no Financeiro. Lance a mensalidade primeiro (aba Financeiro).';
+    err.classList.remove('hidden');
+    return;
+  }
+  const aluno = allData.find(d => d.__backendId === alunoId);
+  const payload = {
+    type:'pagamento', record_type:'pagamento',
+    aluno_id: alunoId,
+    aluno_nome: aluno ? aluno.nome : '',
+    mes_ano: mesAno,
+    valor_pagamento: valor,
+    data_pagamento: dataPag,
+    forma_pagamento: document.getElementById('fp-forma').value,
+    status_pagamento: 'Pago',
+    mensalidade_id: (mensalidade && mensalidade.__backendId) || (editingPagamentoId ? ((allData.find(d=>d.__backendId===editingPagamentoId)||{}).mensalidade_id||'') : ''),
+    updated_at: new Date().toISOString()
+  };
+  let res;
+  if (editingPagamentoId) {
+    const existing = allData.find(d => d.__backendId === editingPagamentoId);
+    res = await window.dataSdk.update(Object.assign({}, existing, payload));
+  } else {
+    payload.created_at = new Date().toISOString();
+    res = await window.dataSdk.create(payload);
+  }
+  if (res && res.isOk) { showToast(editingPagamentoId ? 'Pagamento atualizado!' : 'Pagamento registrado!'); cancelarPagamento(); renderPagamentos(); renderCaixa(); renderRelatorios(); }
+  else { err.textContent = 'Erro ao salvar pagamento.'; err.classList.remove('hidden'); }
+}
+function editarPagamento(id) {
+  const p = allData.find(d => d.__backendId === id); if (!p) return;
+  editingPagamentoId = id;
+  populateAlunoSelectPagamentos();
+  document.getElementById('fp-aluno').value = p.aluno_id || '';
+  document.getElementById('fp-mes-ano').value = p.mes_ano || '';
+  document.getElementById('fp-valor-pagamento').value = p.valor_pagamento ?? '';
+  document.getElementById('fp-data-pagamento').value = p.data_pagamento || '';
+  document.getElementById('fp-forma').value = p.forma_pagamento || 'Pix';
+  mostrarValorMensalidade();
+  document.getElementById('btn-cancelar-pagamento').classList.remove('hidden');
+  window.scrollTo({top:0,behavior:'smooth'});
+}
+function cancelarPagamento() {
+  editingPagamentoId = null;
+  const f = document.getElementById('form-pagamento'); if (f) f.reset();
+  document.getElementById('info-mensalidade').classList.add('hidden');
+  document.getElementById('btn-cancelar-pagamento').classList.add('hidden');
+  // reset default date/month
+  try { document.getElementById('fp-data-pagamento').value = hojeISO(); } catch(e){}
+  try { document.getElementById('fp-mes-ano').value = mesAtualISO(); } catch(e){}
+}
+function setFiltroMatricula(v) {
+  filtroMatriculaAtual = v;
+  ['todos','ativo','inativo'].forEach(k => {
+    const el = document.getElementById('filtro-matricula-' + k);
+    if (!el) return;
+    el.className = (k === v ? 'tab-active' : 'tab-inactive') + ' px-4 py-2 rounded-lg text-sm font-medium';
+  });
+  renderPagamentos();
+}
+function getAlunoSituacao(alunoId) {
+  const ms = getMensalidades().filter(m => m.aluno_id === alunoId);
+  if (ms.length === 0) return 'sem';
+  // if any active, consider active
+  return ms.some(m => m.situacao === 'Ativo') ? 'ativo' : 'inativo';
+}
+function renderPagamentos() {
+  const list = document.getElementById('pagamentos-list');
+  const empty = document.getElementById('pagamentos-empty');
+  if (!list) return;
+  let itens = getPagamentos();
+  const alunoFiltro = document.getElementById('filtro-aluno-pagamento')?.value || '';
+  const statusFiltro = document.getElementById('filtro-status-pagamento')?.value || '';
+  if (alunoFiltro) itens = itens.filter(p => p.aluno_id === alunoFiltro);
+  if (statusFiltro) itens = itens.filter(p => (p.status_pagamento || 'Pago') === statusFiltro);
+  if (filtroMatriculaAtual && filtroMatriculaAtual !== 'todos') {
+    itens = itens.filter(p => getAlunoSituacao(p.aluno_id) === filtroMatriculaAtual);
+  }
+  // stats (baseado em todos pagamentos, não filtrados, para visão geral)
+  const all = getPagamentos();
+  const pagos = all.filter(p => (p.status_pagamento || 'Pago') === 'Pago');
+  const pendentes = all.filter(p => (p.status_pagamento || '') === 'Pendente');
+  const totalPago = pagos.reduce((s,p)=>s+parseNum(p.valor_pagamento),0);
+  const totalPendente = pendentes.reduce((s,p)=>s+parseNum(p.valor_pagamento),0);
+  const set = (id,val)=>{const el=document.getElementById(id); if(el) el.textContent=val;};
+  set('total-pagos-mes', String(pagos.length));
+  set('total-pendentes-mes', String(pendentes.length));
+  set('total-valor-pago', moeda(totalPago));
+  set('total-valor-pendente', moeda(totalPendente));
+
+  if (itens.length === 0) { list.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
+  if (empty) empty.classList.add('hidden');
+  itens.sort((a,b)=> (b.data_pagamento||'').localeCompare(a.data_pagamento||''));
+  list.innerHTML = itens.map(p => {
+    const status = p.status_pagamento || 'Pago';
+    const statusCls = status === 'Pago' ? 'text-green-400 bg-green-500/10 border-green-500/30' : 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30';
+    const actions = deleteConfirmId === p.__backendId
+      ? `<button onclick="confirmDelete('${p.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
+      : `<button onclick="editarPagamento('${p.__backendId}')" class="text-slate-400 hover:text-orange-400 p-1.5" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i></button><button onclick="startDelete('${p.__backendId}')" class="text-slate-400 hover:text-red-400 p-1.5" title="Excluir"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap"><h3 class="text-white font-semibold">${escapeHtml(p.aluno_nome||'Aluno')}</h3><span class="text-xs px-2 py-0.5 rounded border ${statusCls}">${escapeHtml(status)}</span></div>
+        <p class="text-slate-400 text-sm mt-1">Mês: ${escapeHtml(p.mes_ano||'-')} • Data: ${formatarData(p.data_pagamento)}</p>
+        <p class="text-slate-400 text-sm">Forma: ${escapeHtml(p.forma_pagamento||'-')}</p>
+      </div>
+      <div class="flex items-center gap-4">
+        <div class="text-right"><p class="text-slate-400 text-xs">Valor</p><p class="text-green-400 font-bold text-lg">${moeda(p.valor_pagamento)}</p></div>
+        <div class="flex gap-1">${actions}</div>
+      </div>
+    </div>`;
+  }).join('');
+  try{lucide.createIcons();}catch(e){}
+}
+
+/* ---------- CUSTOS ---------- */
+function renderCustos() {
+  const list = document.getElementById('custos-list');
+  const empty = document.getElementById('custos-empty');
+  if (!list) return;
+  let itens = getCustos();
+  const total = itens.reduce((s,c)=>s+parseNum(c.valor),0);
+  const pagos = itens.filter(c=>c.status==='Pago').reduce((s,c)=>s+parseNum(c.valor),0);
+  const pend = itens.filter(c=>c.status!=='Pago').reduce((s,c)=>s+parseNum(c.valor),0);
+  const set=(id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+  set('total-custos', moeda(total)); set('custos-pagos', moeda(pagos)); set('custos-pendentes', moeda(pend));
+  const ft = document.getElementById('filtro-tipo-custo')?.value || '';
+  const fs = document.getElementById('filtro-status-custo')?.value || '';
+  if (ft) itens = itens.filter(c=>c.tipo_custo===ft);
+  if (fs) itens = itens.filter(c=>c.status===fs);
+  if (itens.length===0){ list.innerHTML=''; if(empty) empty.classList.remove('hidden'); return; }
+  if (empty) empty.classList.add('hidden');
+  itens.sort((a,b)=>(b.data||'').localeCompare(a.data||''));
+  list.innerHTML = itens.map(c=>{
+    const statusCls = c.status==='Pago' ? 'text-green-400 bg-green-500/10 border-green-500/30' : 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30';
+    const actions = deleteConfirmId===c.__backendId
+      ? `<button onclick="confirmDelete('${c.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
+      : `<button onclick="editarCusto('${c.__backendId}')" class="text-slate-400 hover:text-orange-400 p-1.5" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i></button><button onclick="startDelete('${c.__backendId}')" class="text-slate-400 hover:text-red-400 p-1.5" title="Excluir"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div><div class="flex items-center gap-2 flex-wrap"><h3 class="text-white font-semibold">${escapeHtml(c.tipo_custo||'Custo')}</h3><span class="text-xs px-2 py-0.5 rounded border ${statusCls}">${escapeHtml(c.status||'')}</span></div>
+      <p class="text-slate-400 text-sm mt-1">${escapeHtml(c.descricao||'')}</p>
+      <p class="text-slate-400 text-xs mt-1">Data: ${formatarData(c.data)}</p></div>
+      <div class="flex items-center gap-4"><div class="text-right"><p class="text-slate-400 text-xs">Valor</p><p class="text-red-400 font-bold text-lg">${moeda(c.valor)}</p></div><div class="flex gap-1">${actions}</div></div>
+    </div>`;
+  }).join('');
+  try{lucide.createIcons();}catch(e){}
+}
+async function handleSubmitCusto(e){
+  e.preventDefault();
+  const err=document.getElementById('form-custo-error'); err.classList.add('hidden');
+  const tipo=document.getElementById('fc-tipo').value;
+  const data=document.getElementById('fc-data').value;
+  const desc=document.getElementById('fc-descricao').value.trim();
+  const valor=parseNum(document.getElementById('fc-valor').value);
+  const status=document.getElementById('fc-status').value;
+  if(!tipo||!data||!desc){ err.textContent='Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  const payload={type:'custo',record_type:'custo',tipo_custo:tipo,data,descricao:desc,valor,status,updated_at:new Date().toISOString()};
+  let res;
+  if(editingCustoId){ const ex=allData.find(d=>d.__backendId===editingCustoId); res=await window.dataSdk.update(Object.assign({},ex,payload)); }
+  else { payload.created_at=new Date().toISOString(); res=await window.dataSdk.create(payload); }
+  if(res&&res.isOk){ showToast(editingCustoId?'Custo atualizado!':'Custo registrado!'); cancelarCusto(); } else { err.textContent='Erro ao salvar.'; err.classList.remove('hidden'); }
+}
+function editarCusto(id){
+  const c=allData.find(d=>d.__backendId===id); if(!c) return;
+  editingCustoId=id;
+  document.getElementById('fc-tipo').value=c.tipo_custo||'';
+  document.getElementById('fc-data').value=c.data||'';
+  document.getElementById('fc-descricao').value=c.descricao||'';
+  document.getElementById('fc-valor').value=c.valor??'';
+  document.getElementById('fc-status').value=c.status||'Pago';
+  document.getElementById('btn-cancelar-custo').classList.remove('hidden');
+}
+function cancelarCusto(){
+  editingCustoId=null; const f=document.getElementById('form-custo'); if(f) f.reset();
+  document.getElementById('btn-cancelar-custo').classList.add('hidden');
+  try{document.getElementById('fc-data').value=hojeISO();}catch(e){}
+}
+
+/* ---------- INVENTÁRIO ---------- */
+function renderInventario(){
+  const list=document.getElementById('inventario-list');
+  const empty=document.getElementById('inventario-empty');
+  if(!list) return;
+  let itens=getInventario();
+  const totalItens = itens.reduce((s,i)=>s+parseNum(i.quantidade),0);
+  const valorTotal = itens.reduce((s,i)=>s+(parseNum(i.quantidade)*parseNum(i.valor_unitario)),0);
+  const baixo = itens.filter(i=>parseNum(i.quantidade) <= parseNum(i.quantidade_minima)).length;
+  const categorias = new Set(itens.map(i=>i.categoria).filter(Boolean)).size;
+  const set=(id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+  set('total-itens-inventario', String(totalItens));
+  set('valor-total-inventario', moeda(valorTotal));
+  set('itens-baixo-estoque', String(baixo));
+  set('total-categorias', String(categorias));
+
+  const fc=document.getElementById('filtro-categoria-inventario')?.value||'';
+  const fs=document.getElementById('filtro-status-inventario')?.value||'';
+  if(fc) itens=itens.filter(i=>i.categoria===fc);
+  if(fs==='Baixo') itens=itens.filter(i=>parseNum(i.quantidade) <= parseNum(i.quantidade_minima));
+  if(fs==='Disponível') itens=itens.filter(i=>parseNum(i.quantidade) > parseNum(i.quantidade_minima));
+
+  if(itens.length===0){ list.innerHTML=''; if(empty) empty.classList.remove('hidden'); return; }
+  if(empty) empty.classList.add('hidden');
+  list.innerHTML = itens.map(i=>{
+    const isBaixo = parseNum(i.quantidade) <= parseNum(i.quantidade_minima);
+    const statusCls = isBaixo ? 'text-yellow-400 bg-yellow-500/10 border-yellow-500/30' : 'text-green-400 bg-green-500/10 border-green-500/30';
+    const statusTxt = isBaixo ? 'Baixo Estoque' : 'Disponível';
+    const actions = deleteConfirmId===i.__backendId
+      ? `<button onclick="confirmDelete('${i.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
+      : `<button onclick="editarInventario('${i.__backendId}')" class="text-slate-400 hover:text-orange-400 p-1.5" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i></button><button onclick="startDelete('${i.__backendId}')" class="text-slate-400 hover:text-red-400 p-1.5" title="Excluir"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div><div class="flex items-center gap-2 flex-wrap"><h3 class="text-white font-semibold">${escapeHtml(i.material||'Material')}</h3><span class="text-xs px-2 py-0.5 rounded border ${statusCls}">${statusTxt}</span><span class="text-xs bg-slate-700 px-2 py-0.5 rounded text-slate-300">${escapeHtml(i.categoria||'-')}</span></div>
+      <p class="text-slate-400 text-sm mt-1">Qtd: <span class="text-white font-medium">${parseNum(i.quantidade)}</span> (mín. ${parseNum(i.quantidade_minima)}) • Unit.: ${moeda(i.valor_unitario)}</p>
+      <p class="text-slate-400 text-xs mt-1">Local: ${escapeHtml(i.localizacao||'-')} ${i.fornecedor? ' • Fornecedor: '+escapeHtml(i.fornecedor):''}</p></div>
+      <div class="flex items-center gap-4"><div class="text-right"><p class="text-slate-400 text-xs">Total</p><p class="text-cyan-400 font-bold text-lg">${moeda(parseNum(i.quantidade)*parseNum(i.valor_unitario))}</p></div><div class="flex gap-1">${actions}</div></div>
+    </div>`;
+  }).join('');
+  try{lucide.createIcons();}catch(e){}
+}
+async function handleSubmitInventario(e){
+  e.preventDefault();
+  const err=document.getElementById('form-inventario-error'); err.classList.add('hidden');
+  const material=document.getElementById('fi-material').value.trim();
+  const categoria=document.getElementById('fi-categoria').value;
+  if(!material||!categoria){ err.textContent='Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  const payload={type:'inventario',record_type:'inventario',material,categoria,
+    quantidade:parseNum(document.getElementById('fi-quantidade').value),
+    quantidade_minima:parseNum(document.getElementById('fi-quantidade-minima').value),
+    valor_unitario:parseNum(document.getElementById('fi-valor-unitario').value),
+    fornecedor:document.getElementById('fi-fornecedor').value.trim(),
+    localizacao:document.getElementById('fi-localizacao').value.trim(),
+    data_entrada:document.getElementById('fi-data-entrada').value,
+    updated_at:new Date().toISOString()};
+  let res;
+  if(editingInventarioId){ const ex=allData.find(d=>d.__backendId===editingInventarioId); res=await window.dataSdk.update(Object.assign({},ex,payload)); }
+  else { payload.created_at=new Date().toISOString(); res=await window.dataSdk.create(payload); }
+  if(res&&res.isOk){ showToast(editingInventarioId?'Item atualizado!':'Item adicionado!'); cancelarInventario(); popularSelectMaterialBaixa(); }
+  else { err.textContent='Erro ao salvar.'; err.classList.remove('hidden'); }
+}
+function editarInventario(id){
+  const i=allData.find(d=>d.__backendId===id); if(!i) return;
+  editingInventarioId=id;
+  document.getElementById('fi-material').value=i.material||'';
+  document.getElementById('fi-categoria').value=i.categoria||'';
+  document.getElementById('fi-quantidade').value=i.quantidade??0;
+  document.getElementById('fi-quantidade-minima').value=i.quantidade_minima??0;
+  document.getElementById('fi-valor-unitario').value=i.valor_unitario??0;
+  document.getElementById('fi-fornecedor').value=i.fornecedor||'';
+  document.getElementById('fi-localizacao').value=i.localizacao||'';
+  document.getElementById('fi-data-entrada').value=i.data_entrada||'';
+  document.getElementById('btn-cancelar-inventario').classList.remove('hidden');
+}
+function cancelarInventario(){
+  editingInventarioId=null; const f=document.getElementById('form-inventario'); if(f) f.reset();
+  document.getElementById('btn-cancelar-inventario').classList.add('hidden');
+  try{document.getElementById('fi-data-entrada').value=hojeISO();}catch(e){}
+}
+function popularSelectMaterialBaixa(){
+  const sel=document.getElementById('fb-material'); if(!sel) return;
+  const itens=getInventario();
+  sel.innerHTML='<option value="">Selecione um material</option>' + itens.map(i=>`<option value="${i.__backendId}">${escapeHtml(i.material)} (qtd: ${parseNum(i.quantidade)})</option>`).join('');
+}
+function atualizarDetalhesMateria(){
+  const id=document.getElementById('fb-material').value;
+  const det=document.getElementById('detalhes-material');
+  const item=allData.find(d=>d.__backendId===id);
+  if(item){ det.classList.remove('hidden'); document.getElementById('estoque-atual').textContent=String(parseNum(item.quantidade)); document.getElementById('valor-unitario-atual').textContent=parseNum(item.valor_unitario).toLocaleString('pt-BR',{minimumFractionDigits:2}); }
+  else { det.classList.add('hidden'); }
+  calcularTotalBaixa();
+}
+function calcularTotalBaixa(){
+  const id=document.getElementById('fb-material').value;
+  const item=allData.find(d=>d.__backendId===id);
+  const qtd=parseNum(document.getElementById('fb-quantidade').value);
+  const info=document.getElementById('total-baixa-info');
+  if(item && qtd>0){ info.classList.remove('hidden'); document.getElementById('total-baixa-valor').textContent=(parseNum(item.valor_unitario)*qtd).toLocaleString('pt-BR',{minimumFractionDigits:2}); }
+  else info.classList.add('hidden');
+}
+async function handleSubmitBaixa(e){
+  e.preventDefault();
+  const err=document.getElementById('form-baixa-error'); err.classList.add('hidden');
+  const id=document.getElementById('fb-material').value;
+  const qtd=parseNum(document.getElementById('fb-quantidade').value);
+  const item=allData.find(d=>d.__backendId===id);
+  if(!item){ err.textContent='Selecione um material.'; err.classList.remove('hidden'); return; }
+  if(qtd<=0){ err.textContent='Informe uma quantidade válida.'; err.classList.remove('hidden'); return; }
+  if(qtd>parseNum(item.quantidade)){ err.textContent='Quantidade maior que o estoque atual.'; err.classList.remove('hidden'); return; }
+  const novaQtd = parseNum(item.quantidade) - qtd;
+  const payload = Object.assign({}, item, { quantidade:novaQtd, updated_at:new Date().toISOString() });
+  // store baixa info as observacao (lightweight) - also append to historico
+  const hist = Array.isArray(item.baixas) ? item.baixas.slice() : [];
+  hist.push({data:hojeISO(), quantidade:qtd, motivo:document.getElementById('fb-motivo').value, observacoes:document.getElementById('fb-observacoes').value.trim(), valor_unitario:parseNum(item.valor_unitario)});
+  payload.baixas = hist;
+  const res = await window.dataSdk.update(payload);
+  if(res&&res.isOk){ showToast('Baixa registrada!'); document.getElementById('form-baixa').reset(); document.getElementById('detalhes-material').classList.add('hidden'); document.getElementById('total-baixa-info').classList.add('hidden'); popularSelectMaterialBaixa(); }
+  else { err.textContent='Erro ao registrar baixa.'; err.classList.remove('hidden'); }
+}
+
+/* ---------- CAIXA ---------- */
+function getCaixaAberto() {
+  return getCaixas().find(c => c.status === 'aberto') || null;
+}
+function calcularResumoCaixa(caixa) {
+  const pagamentos = getPagamentos().filter(p => (p.status_pagamento || 'Pago') === 'Pago');
+  const totalEntradas = pagamentos.reduce((s,p)=>s+parseNum(p.valor_pagamento),0);
+  const custosPagos = getCustos().filter(c=>c.status==='Pago').reduce((s,c)=>s+parseNum(c.valor),0);
+  const saldoInicial = caixa ? parseNum(caixa.saldo_inicial) : 0;
+  const saldoFinal = saldoInicial + totalEntradas - custosPagos;
+  return { totalEntradas, custosPagos, saldoInicial, saldoFinal };
+}
+function renderCaixa() {
+  const caixa = getCaixaAberto();
+  const box = document.getElementById('caixa-status-box');
+  const titulo = document.getElementById('caixa-status-titulo');
+  const texto = document.getElementById('caixa-status-texto');
+  const btnAbrir = document.getElementById('btn-abrir-caixa');
+  const btnFechar = document.getElementById('btn-fechar-caixa');
+  const dinheiroInput = document.getElementById('fc-dinheiro-caixa');
+  const btnSubmitFechar = document.getElementById('btn-submit-fechar');
+  const infoFech = document.getElementById('fechamento-info');
+
+  const r = calcularResumoCaixa(caixa);
+  const set = (id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+  set('saldo-abertura-display', moeda(r.saldoInicial));
+  set('total-entradas-display', moeda(r.totalEntradas));
+  set('total-saidas-display', moeda(r.custosPagos));
+  set('saldo-final-display', moeda(r.saldoFinal));
+
+  if (caixa) {
+    if (box) box.className = 'bg-green-900/30 border border-green-500/30 rounded-xl p-4 mb-6 flex items-start gap-3';
+    if (titulo) titulo.textContent = 'Caixa Aberto';
+    if (texto) texto.textContent = `Mês/Ano: ${caixa.mes_ano || formatarData(caixa.data_abertura)} • Saldo inicial: ${moeda(caixa.saldo_inicial)} • Saldo atual: ${moeda(r.saldoFinal)}`;
+    if (btnAbrir) btnAbrir.classList.add('hidden');
+    if (btnFechar) btnFechar.classList.remove('hidden');
+    if (dinheiroInput) dinheiroInput.disabled = false;
+    if (btnSubmitFechar) btnSubmitFechar.disabled = false;
+    if (infoFech) infoFech.textContent = `Caixa ${caixa.mes_ano || ''} aberto. Saldo esperado: ${moeda(r.saldoFinal)}`;
+  } else {
+    if (box) box.className = 'bg-blue-900/30 border border-blue-500/30 rounded-xl p-4 mb-6 flex items-start gap-3';
+    if (titulo) titulo.textContent = '📋 Status do Caixa';
+    if (texto) texto.textContent = 'Nenhum caixa aberto. Clique em "Abrir Caixa" para começar.';
+    if (btnAbrir) btnAbrir.classList.remove('hidden');
+    if (btnFechar) btnFechar.classList.add('hidden');
+    if (dinheiroInput) { dinheiroInput.disabled = true; dinheiroInput.value=''; }
+    if (btnSubmitFechar) btnSubmitFechar.disabled = true;
+    if (infoFech) infoFech.textContent = 'Nenhum caixa aberto';
+  }
+  renderCaixaHistorico();
+}
+function renderCaixaHistorico() {
+  const list = document.getElementById('caixa-list');
+  const empty = document.getElementById('caixa-empty');
+  if (!list) return;
+  const caixas = getCaixas().slice().sort((a,b)=> (b.data_abertura||b.mes_ano||'').localeCompare(a.data_abertura||a.mes_ano||''));
+  if (caixas.length === 0) { list.innerHTML=''; if (empty) empty.classList.remove('hidden'); return; }
+  if (empty) empty.classList.add('hidden');
+  list.innerHTML = caixas.map(c => {
+    const aberto = c.status === 'aberto';
+    const badge = aberto ? '<span class="text-xs bg-green-500/20 text-green-300 px-2 py-1 rounded">Aberto</span>' : '<span class="text-xs bg-slate-600 text-slate-200 px-2 py-1 rounded">Fechado</span>';
+    const diff = (c.diferenca !== undefined && c.diferenca !== null && c.diferenca !== '') ? `<span class="text-xs ${Number(c.diferenca)===0?'text-slate-300':(Number(c.diferenca)>0?'text-green-400':'text-red-400')}">Dif.: ${moeda(c.diferenca)}</span>` : '';
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap"><h3 class="text-white font-semibold">${escapeHtml(c.mes_ano || 'Caixa')}</h3>${badge}</div>
+        <p class="text-slate-400 text-sm mt-1">Abertura: ${formatarData(c.data_abertura)} • Saldo inicial: ${moeda(c.saldo_inicial)}</p>
+        ${c.data_fechamento ? `<p class="text-slate-400 text-xs mt-1">Fechamento: ${formatarData(c.data_fechamento)} • Em caixa: ${moeda(c.dinheiro_caixa)} ${diff}</p>` : ''}
+        ${c.observacoes ? `<p class="text-slate-500 text-xs mt-1">${escapeHtml(c.observacoes)}</p>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+function abrirCaixaForm() {
+  const f = document.getElementById('form-abrir-caixa'); if (f) f.scrollIntoView({behavior:'smooth', block:'center'});
+  const mes = document.getElementById('fc-mes-ano'); if (mes && !mes.value) mes.value = mesAtualISO();
+}
+function mostrarFecharCaixa() {
+  const caixa = getCaixaAberto(); if(!caixa) { showToast('Nenhum caixa aberto.', 'error'); return; }
+  const f = document.getElementById('form-fechar-caixa'); if (f) f.scrollIntoView({behavior:'smooth', block:'center'});
+  const r = calcularResumoCaixa(caixa);
+  const info = document.getElementById('fechamento-info'); if (info) info.textContent = `Fechando ${caixa.mes_ano || ''} • Saldo esperado: ${moeda(r.saldoFinal)}`;
+  const dinheiro = document.getElementById('fc-dinheiro-caixa'); if (dinheiro) { dinheiro.disabled = false; dinheiro.focus(); }
+  const btn = document.getElementById('btn-submit-fechar'); if (btn) btn.disabled = false;
+  calcularDiferencaCaixa();
+}
+function calcularDiferencaCaixa() {
+  const caixa = getCaixaAberto();
+  const r = calcularResumoCaixa(caixa);
+  const contado = parseNum(document.getElementById('fc-dinheiro-caixa')?.value);
+  const dif = contado - r.saldoFinal;
+  const el = document.getElementById('fc-diferenca');
+  if (el) { el.value = dif.toFixed(2); }
+  const info = document.getElementById('fechamento-info');
+  if (info && caixa) info.textContent = `Fechando ${caixa.mes_ano || ''} • Esperado: ${moeda(r.saldoFinal)} • Diferença: ${moeda(dif)}`;
+}
+async function handleAbrirCaixa(e) {
+  e.preventDefault();
+  const err = document.getElementById('form-abrir-caixa-error'); if (err) err.classList.add('hidden');
+  if (getCaixaAberto()) { if(err){ err.textContent = 'Já existe um caixa aberto. Feche-o antes de abrir outro.'; err.classList.remove('hidden'); } else { showToast('Já existe um caixa aberto.', 'error'); } return; }
+  const mesAno = document.getElementById('fc-mes-ano').value;
+  const saldo = parseNum(document.getElementById('fc-saldo-abertura').value);
+  if (!mesAno) { if(err){ err.textContent = 'Informe o mês/ano.'; err.classList.remove('hidden'); } return; }
+  const payload = { type:'caixa', record_type:'caixa', status:'aberto', mes_ano:mesAno, data_abertura: mesAno + '-01', saldo_inicial:saldo, created_at:new Date().toISOString(), updated_at:new Date().toISOString() };
+  const res = await window.dataSdk.create(payload);
+  if (res && res.isOk) { showToast('Caixa aberto com sucesso!'); document.getElementById('form-abrir-caixa').reset(); renderCaixa(); }
+  else { if(err){ err.textContent = 'Erro ao abrir caixa. Tente novamente.'; err.classList.remove('hidden'); } }
+}
+async function handleFecharCaixa(e) {
+  e.preventDefault();
+  const err = document.getElementById('form-fechar-caixa-error'); if (err) err.classList.add('hidden');
+  const caixa = getCaixaAberto();
+  if (!caixa) { if(err){ err.textContent = 'Nenhum caixa aberto.'; err.classList.remove('hidden'); } return; }
+  const dinheiro = parseNum(document.getElementById('fc-dinheiro-caixa').value);
+  const r = calcularResumoCaixa(caixa);
+  const payload = Object.assign({}, caixa, { status:'fechado', data_fechamento: hojeISO(), saldo_esperado:r.saldoFinal, dinheiro_caixa:dinheiro, diferenca: dinheiro - r.saldoFinal, observacoes: (document.getElementById('fc-obs-fechamento')?.value||'').trim(), updated_at:new Date().toISOString() });
+  const res = await window.dataSdk.update(payload);
+  if (res && res.isOk) { showToast('Caixa fechado com sucesso!'); document.getElementById('form-fechar-caixa').reset(); renderCaixa(); }
+  else { if(err){ err.textContent = 'Erro ao fechar caixa. Tente novamente.'; err.classList.remove('hidden'); } }
+}
+
+/* ---------- RELATÓRIOS ---------- */
+function getPeriodoRange() {
+  const tipo = document.getElementById('filtro-periodo')?.value || 'todos';
+  const dataVal = document.getElementById('filtro-data')?.value || '';
+  const di = document.getElementById('filtro-data-inicial')?.value || '';
+  const df = document.getElementById('filtro-data-final')?.value || '';
+  let start = null, end = null, label = 'Todo o período';
+  const today = new Date();
+  if (tipo === 'mensal') {
+    const [y,m] = (dataVal || mesAtualISO()).split('-').map(Number);
+    start = new Date(y, m-1, 1); end = new Date(y, m, 0, 23,59,59); label = `Mensal: ${String(m).padStart(2,'0')}/${y}`;
+  } else if (tipo === 'trimestral') {
+    const [y,m] = (dataVal || mesAtualISO()).split('-').map(Number);
+    const qStartMonth = Math.floor((m-1)/3)*3; // 0-based
+    start = new Date(y, qStartMonth, 1); end = new Date(y, qStartMonth+3, 0, 23,59,59);
+    label = `Trimestral: Q${Math.floor(qStartMonth/3)+1} ${y}`;
+  } else if (tipo === 'anual') {
+    const y = (dataVal || String(today.getFullYear())).slice(0,4);
+    start = new Date(Number(y),0,1); end = new Date(Number(y),11,31,23,59,59); label = `Anual: ${y}`;
+  } else if (tipo === 'personalizado') {
+    if (di) start = new Date(di+'T00:00:00');
+    if (df) end = new Date(df+'T23:59:59');
+    label = `Personalizado: ${di?formatarData(di):'...'} a ${df?formatarData(df):'...'}`;
+  }
+  return {start, end, label, tipo};
+}
+function inRange(dateStr, range) {
+  if (!range.start && !range.end) return true;
+  if (!dateStr) return (range.tipo === 'todos');
+  const d = new Date(String(dateStr).split('T')[0] + 'T12:00:00');
+  if (range.start && d < range.start) return false;
+  if (range.end && d > range.end) return false;
+  return true;
+}
+function alternarFiltroDataRelatorio() {
+  const tipo = document.getElementById('filtro-periodo')?.value || 'todos';
+  const uni = document.getElementById('filtro-data-unica');
+  const pers = document.getElementById('filtro-datas-personalizadas');
+  const inp = document.getElementById('filtro-data');
+  if (tipo === 'personalizado') { if (uni) uni.classList.add('hidden'); if (pers) pers.classList.remove('hidden'); }
+  else if (tipo === 'todos') { if (uni) uni.classList.add('hidden'); if (pers) pers.classList.add('hidden'); }
+  else { if (uni) uni.classList.remove('hidden'); if (pers) pers.classList.add('hidden'); if (inp) { inp.type = (tipo === 'anual') ? 'number' : 'month'; if (!inp.value) inp.value = (tipo==='anual'?String(new Date().getFullYear()):mesAtualISO()); if (tipo==='anual') { inp.min='2000'; inp.max='2100'; inp.placeholder='2026'; } } }
+}
+function resetarFiltrosRelatorio() {
+  const t=document.getElementById('filtro-tipo-relatorio'); if(t) t.value='geral';
+  const p=document.getElementById('filtro-periodo'); if(p) p.value='todos';
+  const d=document.getElementById('filtro-data'); if(d) { d.type='month'; d.value=''; }
+  const di=document.getElementById('filtro-data-inicial'); if(di) di.value='';
+  const df=document.getElementById('filtro-data-final'); if(df) df.value='';
+  alternarFiltroDataRelatorio();
+  renderRelatorios();
+}
+function atualizarRelatoriosPeriodo() { renderRelatorios(); }
+
+function renderRelatorios() {
+  const range = getPeriodoRange();
+  const label = document.getElementById('periodo-descricao'); if (label) label.textContent = range.label;
+
+  const alunos = getAlunos();
+  const mensalidades = getMensalidades();
+  const pagamentos = getPagamentos();
+  const custos = getCustos();
+  const pats = getPatrocinadores();
+
+  // filter by period where applicable
+  const pagamentosF = pagamentos.filter(p => inRange(p.data_pagamento || p.created_at, range));
+  const custosF = custos.filter(c => inRange(c.data || c.created_at, range));
+  const mensalidadesF = mensalidades.filter(m => inRange(m.data_cadastro || m.created_at, range));
+  const patsF = pats.filter(p => inRange(p.patrocinador_data_inicio || p.created_at, range));
+
+  const totalAlunos = alunos.length;
+  const alunosAtivos = mensalidades.filter(m=>m.situacao==='Ativo').length;
+  const alunosInativos = mensalidades.filter(m=>m.situacao==='Inativo').length;
+  const alunosIsentos = mensalidades.filter(m=>parseNum(m.desconto)===60 || m.forma_pagamento==='Isenção' || parseNum(m.valor_final)===0).length;
+  // atraso: mensalidades ativas sem pagamento no mês atual
+  const mesRef = mesAtualISO();
+  const pagosMesRef = new Set(pagamentos.filter(p=>p.mes_ano===mesRef && (p.status_pagamento||'Pago')==='Pago').map(p=>p.aluno_id));
+  const ativosIds = mensalidades.filter(m=>m.situacao==='Ativo').map(m=>m.aluno_id);
+  const emAtraso = ativosIds.filter(id => id && !pagosMesRef.has(id)).length;
+
+  const receitaRecebida = pagamentosF.filter(p=>(p.status_pagamento||'Pago')==='Pago').reduce((s,p)=>s+parseNum(p.valor_pagamento),0);
+  const receitaPendente = pagamentosF.filter(p=>(p.status_pagamento||'')==='Pendente').reduce((s,p)=>s+parseNum(p.valor_pagamento),0);
+  // include patrocinadores as receita recebida
+  const receitaPats = patsF.reduce((s,p)=>s+parseNum(p.patrocinador_valor),0);
+  const despesas = custosF.reduce((s,c)=>s+parseNum(c.valor),0);
+  const saldo = (receitaRecebida + receitaPats) - despesas;
+
+  const set=(id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+  set('rel-total-alunos', String(totalAlunos));
+  set('rel-receita-recebida', moeda(receitaRecebida + receitaPats));
+  set('rel-receita-pendente', moeda(receitaPendente));
+  set('rel-despesas-total', moeda(despesas));
+  set('rel-saldo-total', moeda(saldo));
+
+  set('rel-alunos-ativos', String(alunosAtivos));
+  set('rel-alunos-inativos', String(alunosInativos));
+  set('rel-alunos-isentos', String(alunosIsentos));
+  set('rel-alunos-atraso', String(emAtraso));
+
+  set('rel-receita-mensalidades-recebida', moeda(receitaRecebida));
+  set('rel-receita-mensalidades-pendente', moeda(receitaPendente));
+  set('rel-receita-patrocinadores', moeda(receitaPats));
+  set('rel-total-custos', moeda(despesas));
+  const lp = document.getElementById('rel-lucro-prejuizo');
+  if (lp) { lp.textContent = moeda(saldo); lp.className = 'font-bold text-lg ' + (saldo >= 0 ? 'text-green-400' : 'text-red-400'); }
+  // saldo caixa atual (gerencial)
+  const caixa = getCaixaAberto();
+  if (caixa) {
+    const r = (typeof calcularResumoCaixa === 'function') ? calcularResumoCaixa(caixa) : {saldoFinal:0};
+    set('rel-caixa-saldo', moeda(r.saldoFinal) + ' (aberto)');
+  } else {
+    const caixas = getCaixas().slice().sort((a,b)=>(b.data_fechamento||b.data_abertura||'').localeCompare(a.data_fechamento||a.data_abertura||''));
+    const ultimo = caixas[0];
+    set('rel-caixa-saldo', ultimo ? (moeda(ultimo.dinheiro_caixa ?? ultimo.saldo_esperado ?? ultimo.saldo_inicial) + ' (fechado)') : 'Sem caixa');
+  }
+
+  renderRelCharts({receitaRecebida, receitaPendente, receitaPats, despesas, saldo, alunosAtivos, alunosInativos, alunosIsentos, emAtraso, totalAlunos});
+  renderRelInventario(inventario);
+  renderRelPatrocinadores(patsF, pats);
+}
+
+function renderRelCharts(m) {
+  const bar = (label, value, max, colorClass) => {
+    const pct = max > 0 ? Math.max(2, Math.round((Math.abs(value) / max) * 100)) : 2;
+    return `<div><div class="flex justify-between text-sm mb-1"><span class="text-slate-300">${label}</span><span class="text-white font-medium">${moeda(value)}</span></div>
+      <div class="w-full bg-slate-700 rounded-full h-3"><div class="${colorClass} h-3 rounded-full" style="width:${pct}%"></div></div></div>`;
+  };
+  const maxVal = Math.max(1, m.receitaRecebida + m.receitaPats, m.despesas, m.receitaPendente, Math.abs(m.saldo));
+  const chart1 = document.getElementById('chart-receita-despesa');
+  if (chart1) chart1.innerHTML = [
+    bar('Receita recebida (mensalidades)', m.receitaRecebida, maxVal, 'bg-green-500'),
+    bar('Receita patrocinadores', m.receitaPats, maxVal, 'bg-cyan-500'),
+    bar('Receita pendente', m.receitaPendente, maxVal, 'bg-yellow-500'),
+    bar('Despesas', m.despesas, maxVal, 'bg-red-500'),
+    bar('Saldo líquido', m.saldo, maxVal, m.saldo >= 0 ? 'bg-purple-500' : 'bg-red-600')
+  ].join('');
+
+  const parts = [
+    {label:'Ativos', value:m.alunosAtivos, color:'#22c55e'},
+    {label:'Inativos', value:m.alunosInativos, color:'#64748b'},
+    {label:'Isentos', value:m.alunosIsentos, color:'#38bdf8'},
+    {label:'Em atraso', value:m.emAtraso, color:'#f97316'}
+  ];
+  const total = parts.reduce((s,p)=>s+p.value,0) || 1;
+  let acc = 0;
+  const stops = parts.map(p=>{ const start = (acc/total)*100; acc+=p.value; const end=(acc/total)*100; return `${p.color} ${start}% ${end}%`; }).join(', ');
+  const legend = parts.map(p=>`<div class="flex items-center justify-between text-sm"><div class="flex items-center gap-2"><span class="inline-block w-3 h-3 rounded-full" style="background:${p.color}"></span><span class="text-slate-300">${p.label}</span></div><span class="text-white font-medium">${p.value}</span></div>`).join('');
+  const chart2 = document.getElementById('chart-distribuicao');
+  if (chart2) chart2.innerHTML = `
+    <div class="flex items-center gap-6 flex-wrap">
+      <div style="width:160px;height:160px;border-radius:9999px;background:conic-gradient(${stops});" class="mx-auto border-4 border-slate-700"></div>
+      <div class="flex-1 min-w-[180px] space-y-2">${legend}<div class="text-xs text-slate-500 pt-2 border-t border-slate-700">Base: alunos (status financeiro)</div></div>
+    </div>`;
+}
+
+function renderRelInventario(inventario) {
+  const itens = Array.isArray(inventario) ? inventario : getInventario();
+  const totalItens = itens.reduce((s,i)=>s+parseNum(i.quantidade),0);
+  const valorTotal = itens.reduce((s,i)=>s+(parseNum(i.quantidade)*parseNum(i.valor_unitario)),0);
+  const comprar = itens.filter(i=>parseNum(i.quantidade) <= parseNum(i.quantidade_minima));
+  const baixo = comprar.length;
+  const categorias = new Set(itens.map(i=>i.categoria).filter(Boolean)).size;
+  const set=(id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+  set('rel-inv-qtd', String(totalItens));
+  set('rel-inv-valor', moeda(valorTotal));
+  set('rel-inv-baixo', String(baixo));
+  set('rel-inv-categorias', String(categorias));
+  const body=document.getElementById('rel-inventario-body');
+  const empty=document.getElementById('rel-inventario-empty');
+  if(!body) return;
+  if(itens.length===0){ body.innerHTML=''; if(empty) empty.classList.remove('hidden'); return; }
+  if(empty) empty.classList.add('hidden');
+  body.innerHTML = itens.slice().sort((a,b)=>{
+    const ab = parseNum(a.quantidade) <= parseNum(a.quantidade_minima) ? 0 : 1;
+    const bb = parseNum(b.quantidade) <= parseNum(b.quantidade_minima) ? 0 : 1;
+    return ab-bb || (a.material||'').localeCompare(b.material||'');
+  }).map(i=>{
+    const qtd = parseNum(i.quantidade);
+    const min = parseNum(i.quantidade_minima);
+    const precisa = qtd <= min;
+    const sugestao = precisa ? Math.max((min - qtd) + 1, 1) : 0;
+    const status = precisa ? '<span class="text-yellow-400 font-semibold">Comprar</span>' : '<span class="text-green-400">OK</span>';
+    return `<tr class="border-b border-slate-700/60 ${precisa?'bg-yellow-500/5':''}">
+      <td class="py-2 pr-2 text-white">${escapeHtml(i.material||'-')}</td>
+      <td class="py-2 pr-2 text-slate-300">${escapeHtml(i.categoria||'-')}</td>
+      <td class="py-2 pr-2 text-right ${precisa?'text-yellow-400 font-semibold':'text-slate-200'}">${qtd}</td>
+      <td class="py-2 pr-2 text-right text-slate-300">${min}</td>
+      <td class="py-2 pr-2 text-right ${precisa?'text-orange-400 font-semibold':'text-slate-500'}">${precisa ? sugestao : '-'}</td>
+      <td class="py-2 pr-2 text-right text-slate-300">${moeda(i.valor_unitario)}</td>
+      <td class="py-2 pr-2 text-right text-cyan-400 font-medium">${moeda(qtd*parseNum(i.valor_unitario))}</td>
+      <td class="py-2 text-right">${status}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderRelPatrocinadores(patsF, patsAll) {
+  const base = (patsF && patsF.length) ? patsF : (patsAll || []);
+  const total = base.length;
+  const ativos = base.filter(p=>p.patrocinador_status==='Ativo').length;
+  const receita = base.reduce((s,p)=>s+parseNum(p.patrocinador_valor),0);
+  const ticket = total ? receita/total : 0;
+  const set=(id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+  set('rel-pat-total', String(total));
+  set('rel-pat-ativos', String(ativos));
+  set('rel-pat-receita', moeda(receita));
+  set('rel-pat-ticket', moeda(ticket));
+  const body=document.getElementById('rel-patrocinadores-body');
+  const empty=document.getElementById('rel-patrocinadores-empty');
+  if(!body) return;
+  if(base.length===0){ body.innerHTML=''; if(empty) empty.classList.remove('hidden'); return; }
+  if(empty) empty.classList.add('hidden');
+  body.innerHTML = base.slice().sort((a,b)=>(a.patrocinador_nome||'').localeCompare(b.patrocinador_nome||'')).map(p=>{
+    const st = p.patrocinador_status||'-';
+    const cls = st==='Ativo'?'text-green-400':(st==='Pausado'?'text-yellow-400':'text-slate-300');
+    return `<tr class="border-b border-slate-700/60"><td class="py-2 pr-2 text-white">${escapeHtml(p.patrocinador_nome||'-')}</td><td class="py-2 pr-2 text-slate-300">${escapeHtml(p.patrocinador_tipo||'-')}</td><td class="py-2 pr-2 text-right text-slate-200">${moeda(p.patrocinador_valor)}</td><td class="py-2 pr-2 ${cls}">${escapeHtml(st)}</td><td class="py-2 text-slate-300">${formatarData(p.patrocinador_data_proximo_vencimento)}</td></tr>`;
+  }).join('');
+}
+
+function exportarInventarioCSV() {
+  const rows = [['Material','Categoria','Estoque Real','Estoque Mínimo','Sugestão Compra','Valor Unitário','Valor Total','Status','Fornecedor','Localização','Data Entrada']];
+  getInventario().forEach(i=>{
+    const qtd=parseNum(i.quantidade), min=parseNum(i.quantidade_minima), precisa=qtd<=min, sug=precisa?Math.max((min-qtd)+1,1):0;
+    rows.push([i.material,i.categoria,qtd,min,(precisa?sug:0),i.valor_unitario, qtd*parseNum(i.valor_unitario), (precisa?'Comprar':'OK'), i.fornecedor,i.localizacao,i.data_entrada]);
+  });
+  downloadBlob('\uFEFF'+toCSV(rows), 'mago-volei-inventario.csv', 'text/csv;charset=utf-8;');
+  showToast('Relatório de inventário exportado!');
+}
+function exportarPatrocinadoresCSV() {
+  const rows = [['Nome','Tipo','Valor','Status','Data Início','Primeira Parcela','Próx. Vencimento','Meses Restantes','Forma Pagamento','Telefone']];
+  getPatrocinadores().forEach(p=>rows.push([p.patrocinador_nome,p.patrocinador_tipo,p.patrocinador_valor,p.patrocinador_status,p.patrocinador_data_inicio,p.patrocinador_data_primeira_parcela,p.patrocinador_data_proximo_vencimento,p.patrocinador_meses_restantes,p.patrocinador_forma_pagamento,p.patrocinador_telefone]));
+  downloadBlob('\uFEFF'+toCSV(rows), 'mago-volei-patrocinadores.csv', 'text/csv;charset=utf-8;');
+  showToast('Relatório de patrocinadores exportado!');
+}
+
+/* ---------- EXPORTAÇÃO ---------- */
+function downloadBlob(content, filename, type) {
+  const blob = new Blob([content], {type});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+}
+function toCSV(rows) {
+  return rows.map(r => r.map(v => {
+    const s = String(v ?? '');
+    if (/[",\n;]/.test(s)) return '"' + s.replace(/"/g,'""') + '"';
+    return s;
+  }).join(';')).join('\n');
+}
+function exportarParaExcel(tipo) {
+  let rows = [];
+  if (tipo === 'alunos') {
+    rows.push(['Nome','Categoria','Nascimento','CPF','Telefone','Email','Endereço','Bairro','Responsável','Telefone Resp.','Parentesco']);
+    getAlunos().forEach(a => rows.push([a.nome,a.categoria_aluno,a.data_nascimento,a.cpf,a.telefone,a.email, (a.endereco||'') + (a.numero? ', '+a.numero:''), a.bairro, a.responsavel_nome, a.responsavel_telefone, a.responsavel_parentesco]));
+  } else if (tipo === 'pagamentos') {
+    rows.push(['Aluno','Mês/Ano','Valor','Data Pagamento','Forma','Status']);
+    getPagamentos().forEach(p => rows.push([p.aluno_nome,p.mes_ano,p.valor_pagamento,p.data_pagamento,p.forma_pagamento,p.status_pagamento||'Pago']));
+  } else if (tipo === 'financeiro') {
+    rows.push(['Aluno','Responsável','Data Cadastro','Forma','Valor Base','Desconto','Valor Final','Situação']);
+    getMensalidades().forEach(m => rows.push([m.aluno_nome,m.responsavel_nome,m.data_cadastro,m.forma_pagamento,m.valor_base,m.desconto,m.valor_final,m.situacao]));
+  } else if (tipo === 'custos') {
+    rows.push(['Tipo','Data','Descrição','Valor','Status']);
+    getCustos().forEach(c => rows.push([c.tipo_custo,c.data,c.descricao,c.valor,c.status]));
+  } else if (tipo === 'inventario') {
+    rows.push(['Material','Categoria','Quantidade','Qtd Mínima','Valor Unitário','Valor Total','Fornecedor','Localização','Data Entrada']);
+    getInventario().forEach(i => rows.push([i.material,i.categoria,i.quantidade,i.quantidade_minima,i.valor_unitario, (parseNum(i.quantidade)*parseNum(i.valor_unitario)).toFixed(2), i.fornecedor,i.localizacao,i.data_entrada]));
+  } else {
+    rows.push(['Info']); rows.push(['Sem dados']);
+  }
+  const csv = '\uFEFF' + toCSV(rows);
+  downloadBlob(csv, `mago-volei-${tipo}.csv`, 'text/csv;charset=utf-8;');
+  showToast('Exportação gerada!');
+}
+
+function exportarRelatorioExcel(tipo) {
+  // reuse CSV export for the requested report type
+  if (tipo === 'alunos') return exportarParaExcel('alunos');
+  if (tipo === 'financeiro') return exportarParaExcel('financeiro');
+  // completo
+  const rows = [];
+  rows.push(['RELATÓRIO COMPLETO - ESCOLINHA DO MAGO DE VÔLEI']);
+  rows.push(['Gerado em', new Date().toLocaleString('pt-BR')]);
+  rows.push([]);
+  rows.push(['--- ALUNOS ---']);
+  rows.push(['Nome','Categoria','Telefone','Responsável']);
+  getAlunos().forEach(a=>rows.push([a.nome,a.categoria_aluno,a.telefone,a.responsavel_nome]));
+  rows.push([]);
+  rows.push(['--- MENSALIDADES ---']);
+  rows.push(['Aluno','Responsável','Valor Final','Situação','Forma']);
+  getMensalidades().forEach(m=>rows.push([m.aluno_nome,m.responsavel_nome,m.valor_final,m.situacao,m.forma_pagamento]));
+  rows.push([]);
+  rows.push(['--- PAGAMENTOS ---']);
+  rows.push(['Aluno','Mês','Valor','Data','Forma','Status']);
+  getPagamentos().forEach(p=>rows.push([p.aluno_nome,p.mes_ano,p.valor_pagamento,p.data_pagamento,p.forma_pagamento,p.status_pagamento||'Pago']));
+  rows.push([]);
+  rows.push(['--- CUSTOS ---']);
+  rows.push(['Tipo','Data','Descrição','Valor','Status']);
+  getCustos().forEach(c=>rows.push([c.tipo_custo,c.data,c.descricao,c.valor,c.status]));
+  rows.push([]);
+  rows.push(['--- PATROCINADORES ---']);
+  rows.push(['Nome','Valor','Tipo','Status','Próx. Vencimento']);
+  getPatrocinadores().forEach(p=>rows.push([p.patrocinador_nome,p.patrocinador_valor,p.patrocinador_tipo,p.patrocinador_status,p.patrocinador_data_proximo_vencimento]));
+  const csv = '\uFEFF' + toCSV(rows);
+  downloadBlob(csv, `mago-volei-relatorio-${tipo}.csv`, 'text/csv;charset=utf-8;');
+  showToast('Relatório exportado!');
+}
+
+function exportarRelatorioPDF(tipo) {
+  // Simple printable report (opens print dialog / saves as PDF via browser)
+  const range = getPeriodoRange();
+  const alunos = getAlunos();
+  const mensalidades = getMensalidades();
+  const pagamentos = getPagamentos().filter(p=>inRange(p.data_pagamento||p.created_at, range));
+  const custos = getCustos().filter(c=>inRange(c.data||c.created_at, range));
+  const pats = getPatrocinadores();
+  const receitaRecebida = pagamentos.filter(p=>(p.status_pagamento||'Pago')==='Pago').reduce((s,p)=>s+parseNum(p.valor_pagamento),0);
+  const receitaPats = pats.reduce((s,p)=>s+parseNum(p.patrocinador_valor),0);
+  const despesas = custos.reduce((s,c)=>s+parseNum(c.valor),0);
+  const saldo = (receitaRecebida + receitaPats) - despesas;
+
+  const style = `body{font-family:Arial,sans-serif;padding:24px;color:#111} h1{color:#7c3aed} h2{margin-top:24px;border-bottom:1px solid #ddd;padding-bottom:4px} table{width:100%;border-collapse:collapse;margin-top:8px} th,td{border:1px solid #ddd;padding:6px;font-size:12px;text-align:left} th{background:#f3f4f6} .kpis{display:flex;gap:16px;flex-wrap:wrap} .kpi{padding:12px;border:1px solid #ddd;border-radius:8px;min-width:160px}`;
+  let html = `<html><head><meta charset="UTF-8"><title>Relatório - Escolinha do Mago de Vôlei</title><style>${style}</style></head><body>`;
+  html += `<h1>🏐 Escolinha do Mago de Vôlei</h1><p>Relatório ${escapeHtml(tipo)} • Período: ${escapeHtml(range.label)} • Gerado em ${new Date().toLocaleString('pt-BR')}</p>`;
+  html += `<div class="kpis"><div class="kpi"><strong>Alunos</strong><div>${alunos.length}</div></div><div class="kpi"><strong>Receita (pagamentos)</strong><div>${moeda(receitaRecebida)}</div></div><div class="kpi"><strong>Patrocínios</strong><div>${moeda(receitaPats)}</div></div><div class="kpi"><strong>Despesas</strong><div>${moeda(despesas)}</div></div><div class="kpi"><strong>Saldo</strong><div>${moeda(saldo)}</div></div></div>`;
+
+  if (tipo === 'completo' || tipo === 'alunos') {
+    html += `<h2>Alunos (${alunos.length})</h2><table><tr><th>Nome</th><th>Categoria</th><th>Telefone</th><th>Responsável</th></tr>`;
+    alunos.forEach(a=>{ html += `<tr><td>${escapeHtml(a.nome)}</td><td>${escapeHtml(a.categoria_aluno||'')}</td><td>${escapeHtml(a.telefone||'')}</td><td>${escapeHtml(a.responsavel_nome||'')}</td></tr>`; });
+    html += `</table>`;
+  }
+  if (tipo === 'completo' || tipo === 'financeiro') {
+    html += `<h2>Mensalidades (${mensalidades.length})</h2><table><tr><th>Aluno</th><th>Responsável</th><th>Valor</th><th>Situação</th></tr>`;
+    mensalidades.forEach(m=>{ html += `<tr><td>${escapeHtml(m.aluno_nome||'')}</td><td>${escapeHtml(m.responsavel_nome||'')}</td><td>${moeda(m.valor_final)}</td><td>${escapeHtml(m.situacao||'')}</td></tr>`; });
+    html += `</table>`;
+    html += `<h2>Pagamentos (${pagamentos.length})</h2><table><tr><th>Aluno</th><th>Mês</th><th>Valor</th><th>Data</th><th>Status</th></tr>`;
+    pagamentos.forEach(p=>{ html += `<tr><td>${escapeHtml(p.aluno_nome||'')}</td><td>${escapeHtml(p.mes_ano||'')}</td><td>${moeda(p.valor_pagamento)}</td><td>${formatarData(p.data_pagamento)}</td><td>${escapeHtml(p.status_pagamento||'Pago')}</td></tr>`; });
+    html += `</table>`;
+    html += `<h2>Custos (${custos.length})</h2><table><tr><th>Tipo</th><th>Data</th><th>Descrição</th><th>Valor</th><th>Status</th></tr>`;
+    custos.forEach(c=>{ html += `<tr><td>${escapeHtml(c.tipo_custo||'')}</td><td>${formatarData(c.data)}</td><td>${escapeHtml(c.descricao||'')}</td><td>${moeda(c.valor)}</td><td>${escapeHtml(c.status||'')}</td></tr>`; });
+    html += `</table>`;
+  }
+  html += `</body></html>`;
+  const w = window.open('', '_blank');
+  if (w) { w.document.write(html); w.document.close(); w.focus(); setTimeout(()=>{ try{ w.print(); }catch(e){} }, 400); }
+  else { showToast('Pop-up bloqueado. Permita pop-ups para exportar PDF.', 'error'); }
+}
+function populateAlunoSelect() {
+  const sel = document.getElementById('fm-aluno');
+  const resp = document.getElementById('fm-responsavel');
+  if (!sel) return;
+  const alunos = getAlunos();
+  sel.innerHTML = '<option value="">Selecione um aluno</option>' + alunos.map(a => `<option value="${a.__backendId}">${escapeHtml(a.nome)}</option>`).join('');
+  if (resp) {
+    const responsaveis = [...new Map(alunos.filter(a=>a.responsavel_nome).map(a => [a.responsavel_nome+'|'+(a.responsavel_telefone||''), a])).values()];
+    resp.innerHTML = '<option value="">Selecione um responsável</option>' + responsaveis.map(a => `<option value="${escapeHtml(a.responsavel_nome)}">${escapeHtml(a.responsavel_nome)}${a.responsavel_telefone?' - '+escapeHtml(a.responsavel_telefone):''}</option>`).join('');
+  }
+}
+function carregarConfiguracao() { /* no-op local */ }
+
+function setDesconto(v) {
+  descontoAtual = Number(v) || 0;
+  [0,10,20,30,60].forEach(n => {
+    const b = document.getElementById('desc-' + n);
+    if (b) b.classList.toggle('active', n === descontoAtual);
+  });
+  const total = Math.max(0, 60 - descontoAtual);
+  const el = document.getElementById('valor-final');
+  if (el) el.textContent = moeda(total);
+  const forma = document.getElementById('fm-forma-pagamento');
+  if (forma) { if (descontoAtual === 60) forma.value = 'Isenção'; }
+}
+async function handleSubmitMensalidade(e) {
+  e.preventDefault();
+  const err = document.getElementById('form-mensalidade-error'); err.classList.add('hidden');
+  const alunoId = document.getElementById('fm-aluno').value;
+  const responsavel = document.getElementById('fm-responsavel').value;
+  const dataCadastro = document.getElementById('fm-data-cadastro').value;
+  if (!alunoId || !responsavel || !dataCadastro) { err.textContent = 'Preencha os campos obrigatórios.'; err.classList.remove('hidden'); return; }
+  const aluno = allData.find(d => d.__backendId === alunoId);
+  const payload = {
+    type:'mensalidade', record_type:'mensalidade',
+    aluno_id: alunoId,
+    aluno_nome: aluno ? aluno.nome : '',
+    responsavel_nome: responsavel,
+    data_cadastro: dataCadastro,
+    forma_pagamento: document.getElementById('fm-forma-pagamento').value,
+    valor_base: 60,
+    desconto: descontoAtual,
+    valor_final: Math.max(0, 60 - descontoAtual),
+    situacao: document.getElementById('fm-situacao').value,
+    updated_at: new Date().toISOString()
+  };
+  let res;
+  if (editingMensalidadeId) {
+    const existing = allData.find(d => d.__backendId === editingMensalidadeId);
+    res = await window.dataSdk.update(Object.assign({}, existing, payload));
+  } else {
+    payload.created_at = new Date().toISOString();
+    res = await window.dataSdk.create(payload);
+  }
+  if (res && res.isOk) { showToast(editingMensalidadeId ? 'Mensalidade atualizada!' : 'Mensalidade registrada!'); cancelarMensalidade(); }
+  else { err.textContent = 'Erro ao salvar.'; err.classList.remove('hidden'); }
+}
+function editarMensalidade(id) {
+  const m = allData.find(d => d.__backendId === id); if (!m) return;
+  editingMensalidadeId = id;
+  populateAlunoSelect();
+  document.getElementById('fm-aluno').value = m.aluno_id || '';
+  // ensure responsavel option exists
+  const respSel = document.getElementById('fm-responsavel');
+  if (m.responsavel_nome && ![...respSel.options].some(o=>o.value===m.responsavel_nome)) {
+    const opt = document.createElement('option'); opt.value = m.responsavel_nome; opt.textContent = m.responsavel_nome; respSel.appendChild(opt);
+  }
+  document.getElementById('fm-responsavel').value = m.responsavel_nome || '';
+  document.getElementById('fm-data-cadastro').value = m.data_cadastro || '';
+  document.getElementById('fm-forma-pagamento').value = m.forma_pagamento || 'Pix';
+  document.getElementById('fm-situacao').value = m.situacao || 'Ativo';
+  setDesconto(m.desconto || 0);
+  document.getElementById('btn-cancelar-mensalidade').classList.remove('hidden');
+}
+function cancelarMensalidade() {
+  editingMensalidadeId = null;
+  const f = document.getElementById('form-mensalidade'); if (f) f.reset();
+  setDesconto(0);
+  document.getElementById('btn-cancelar-mensalidade').classList.add('hidden');
+}
+function setFiltroFinanceiro(v) {
+  filtroFinanceiroAtual = v || '';
+  ['todos','ativo','inativo'].forEach(k => {
+    const id = 'filtro-' + k;
+    const el = document.getElementById(id);
+    if (!el) return;
+    const active = (k === 'todos' && !filtroFinanceiroAtual) || (k === 'ativo' && filtroFinanceiroAtual === 'Ativo') || (k === 'inativo' && filtroFinanceiroAtual === 'Inativo');
+    el.className = (active ? 'tab-active' : 'tab-inactive') + ' px-4 py-2 rounded-lg text-sm font-medium';
+  });
+  renderMensalidades();
+}
+function renderMensalidades() {
+  const list = document.getElementById('mensalidades-list');
+  const empty = document.getElementById('mensalidades-empty');
+  if (!list) return;
+  let itens = getMensalidades();
+  // stats
+  const ativos = itens.filter(m => m.situacao === 'Ativo').length;
+  const inativos = itens.filter(m => m.situacao === 'Inativo').length;
+  const isentos = itens.filter(m => (m.desconto === 60 || m.forma_pagamento === 'Isenção' || parseNum(m.valor_final) === 0));
+  const comDesconto = itens.filter(m => parseNum(m.desconto) > 0 && parseNum(m.desconto) < 60).length;
+  const set = (id,val) => { const el=document.getElementById(id); if(el) el.textContent = val; };
+  set('total-pago', String(ativos));
+  set('total-atraso', String(inativos));
+  set('total-isento', String(comDesconto));
+  set('total-isentos-count', String(isentos.length));
+  const totalIsentoValor = isentos.reduce((s,m)=>s+60,0);
+  set('total-isentos-valor', moeda(totalIsentoValor));
+
+  if (filtroFinanceiroAtual) itens = itens.filter(m => m.situacao === filtroFinanceiroAtual);
+  if (itens.length === 0) { list.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
+  if (empty) empty.classList.add('hidden');
+  list.innerHTML = itens.map(m => {
+    const statusColor = m.situacao === 'Ativo' ? 'text-green-400 bg-green-500/10 border-green-500/30' : 'text-red-400 bg-red-500/10 border-red-500/30';
+    const actions = deleteConfirmId === m.__backendId
+      ? `<button onclick="confirmDelete('${m.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
+      : `<button onclick="editarMensalidade('${m.__backendId}')" class="text-slate-400 hover:text-orange-400 p-1.5" title="Editar"><i data-lucide="edit" class="w-4 h-4"></i></button><button onclick="startDelete('${m.__backendId}')" class="text-slate-400 hover:text-red-400 p-1.5" title="Excluir"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap"><h3 class="text-white font-semibold">${escapeHtml(m.aluno_nome || 'Aluno')}</h3><span class="text-xs px-2 py-0.5 rounded border ${statusColor}">${escapeHtml(m.situacao||'')}</span></div>
+        <p class="text-slate-400 text-sm mt-1">Responsável: ${escapeHtml(m.responsavel_nome||'-')} • Cadastro: ${formatarData(m.data_cadastro)}</p>
+        <p class="text-slate-400 text-sm">Pagamento: ${escapeHtml(m.forma_pagamento||'-')} • Desconto: ${moeda(m.desconto||0)}</p>
+      </div>
+      <div class="flex items-center gap-4">
+        <div class="text-right"><p class="text-slate-400 text-xs">Valor final</p><p class="text-orange-400 font-bold text-lg">${moeda(m.valor_final ?? 60)}</p></div>
+        <div class="flex gap-1">${actions}</div>
+      </div>
+    </div>`;
+  }).join('');
+  try{lucide.createIcons();}catch(e){}
+}
+
+/* ---------- PATROCINADORES ---------- */
+function renderPatrocinadores() {
+  const pats = getPatrocinadores();
+  const total = pats.reduce((s, p) => s + parseNum(p.patrocinador_valor), 0);
+  const countEl = document.getElementById('patrocinadores-count');
+  if (countEl) countEl.textContent = `${pats.length} patrocinador${pats.length !== 1 ? 'es' : ''} • ${moeda(total)} total`;
+  const list = document.getElementById('patrocinadores-list');
+  const empty = document.getElementById('patrocinadores-empty');
+  if (!list) return;
+  if (pats.length === 0) { list.innerHTML = ''; if (empty) empty.classList.remove('hidden'); return; }
+  if (empty) empty.classList.add('hidden');
+  list.innerHTML = pats.map(p => {
+    const tipoIcon = { 'Mensal': '📅', 'Trimestral': '📊', 'Semestral': '📈', 'Anual': '🎯', 'Único': '⭐' }[p.patrocinador_tipo] || '💰';
+    const statusIcon = { 'Ativo': '✅', 'Pausado': '⏸️', 'Encerrado': '❌' }[p.patrocinador_status] || '✅';
+    const prox = p.patrocinador_data_proximo_vencimento ? formatarData(p.patrocinador_data_proximo_vencimento) : '-';
+    const meses = parseNum(p.patrocinador_meses_restantes);
+    const actions = deleteConfirmId === p.__backendId
+      ? `<button onclick="confirmDelete('${p.__backendId}')" class="delete-confirm bg-red-600 hover:bg-red-700 text-white text-xs px-3 py-1.5 rounded-lg">Confirmar</button><button onclick="cancelDelete()" class="bg-slate-600 hover:bg-slate-500 text-white text-xs px-3 py-1.5 rounded-lg">Cancelar</button>`
+      : `<button onclick="clonarPatrocinador('${p.__backendId}')" class="text-slate-400 hover:text-blue-400 transition-colors p-1.5" title="Clonar"><i data-lucide="copy" class="w-4 h-4"></i></button><button onclick="startDelete('${p.__backendId}')" class="text-slate-400 hover:text-red-400 transition-colors p-1.5" title="Deletar"><i data-lucide="trash-2" class="w-4 h-4"></i></button>`;
+    return `<div class="bg-slate-800 rounded-xl p-4 border border-slate-700 hover:border-orange-500/30 transition-all cursor-pointer" onclick="editarPatrocinador('${p.__backendId}')">
+      <div class="flex justify-between items-start">
+        <div class="flex-1">
+          <div class="flex items-center gap-2"><h3 class="text-white font-semibold">${escapeHtml(p.patrocinador_nome)}</h3><span class="text-xl">${statusIcon}</span></div>
+          <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm text-slate-400">
+            <span class="text-green-400 font-medium">${tipoIcon} ${moeda(p.patrocinador_valor)}</span>
+            <span class="bg-slate-700 px-2 py-0.5 rounded text-xs">${escapeHtml(p.patrocinador_tipo || 'Mensal')}</span>
+            ${p.patrocinador_telefone ? `<span>📞 ${escapeHtml(p.patrocinador_telefone)}</span>` : ''}
+          </div>
+          <div class="grid grid-cols-2 gap-2 mt-3 text-xs bg-slate-700/50 p-2 rounded">
+            <div><span class="text-slate-400">Primeira Parcela:</span><p class="text-blue-300 font-bold">${p.patrocinador_data_primeira_parcela ? formatarData(p.patrocinador_data_primeira_parcela) : '-'}</p></div>
+            <div><span class="text-slate-400">Próxima Parcela:</span><p class="text-blue-300 font-bold">${prox}</p></div>
+            <div><span class="text-slate-400">Forma de Pagamento:</span><p class="text-cyan-300 font-bold">${escapeHtml(p.patrocinador_forma_pagamento || '-')}</p></div>
+            <div><span class="text-slate-400">Parcelas Restantes:</span><p class="text-yellow-300 font-bold">${meses > 0 ? meses : 'Concluído'}</p></div>
+          </div>
+        </div>
+        <div class="flex gap-2" onclick="event.stopPropagation()">${actions}</div>
+      </div>
+    </div>`;
+  }).join('');
+  try { lucide.createIcons(); } catch(e){}
+}
+
+function atualizarCamposPagamento() {
+  const tipo = document.getElementById('fp-tipo')?.value || 'Mensal';
+  const label = document.getElementById('label-parcelas');
+  const help = document.getElementById('help-parcelas');
+  const campo = document.getElementById('f-pat-meses') || document.getElementById('fp-meses');
+  const info = document.getElementById('info-proxima-parcela');
+  const dataPrimeira = document.getElementById('fp-data-primeira')?.value;
+  const mesesMap = { 'Mensal': 12, 'Trimestral': 4, 'Semestral': 2, 'Anual': 1, 'Único': 1, 'Unico': 1 };
+  const meses = mesesMap[tipo] || 1;
+  if (label) label.textContent = (tipo === 'Único') ? 'Quantidade (fixo)' : 'Parcelas (automático)';
+  if (help) help.textContent = (tipo === 'Único') ? 'Pagamento único.' : `Este tipo gera ${meses} parcela(s).`;
+  if (campo) { campo.value = meses; campo.disabled = true; }
+  if (info) {
+    if (dataPrimeira) {
+      info.classList.remove('hidden');
+      const elData = document.getElementById('proxima-parcela-data'); if (elData) elData.textContent = formatarData(dataPrimeira);
+      const elRest = document.getElementById('parcelas-restantes'); if (elRest) elRest.textContent = String(meses);
+    } else {
+      info.classList.add('hidden');
+    }
+  }
+}
+async function handleSubmitPatrocinador(e) {
+  e.preventDefault();
+  const err = document.getElementById('form-patrocinador-error');
+  if (err) err.classList.add('hidden');
+  const nome = (document.getElementById('fp-nome')?.value || '').trim();
+  const valor = parseNum(document.getElementById('fp-valor')?.value);
+  const tipo = document.getElementById('fp-tipo')?.value || 'Mensal';
+  const dataPrimeira = document.getElementById('fp-data-primeira')?.value || '';
+  const dataInicio = dataPrimeira;
+  const mesesMap = { 'Mensal': 12, 'Trimestral': 4, 'Semestral': 2, 'Anual': 1, 'Único': 1, 'Unico': 1 };
+  const meses = mesesMap[tipo] || 1;
+  if (!nome || !dataPrimeira) {
+    if (err) { err.textContent = 'Preencha os campos obrigatórios (nome e data da primeira parcela).'; err.classList.remove('hidden'); }
+    return;
+  }
+  const btn = document.getElementById('btn-submit-patrocinador');
+  if (btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
+  const payload = {
+    type:'patrocinador', record_type:'patrocinador',
+    patrocinador_nome: nome,
+    patrocinador_valor: valor,
+    patrocinador_tipo: tipo,
+    patrocinador_data_inicio: dataInicio,
+    patrocinador_data_primeira_parcela: dataPrimeira,
+    patrocinador_data_proximo_vencimento: dataPrimeira,
+    patrocinador_meses_restantes: meses,
+    patrocinador_forma_pagamento: document.getElementById('fp-forma-pagamento')?.value || 'Pix',
+    patrocinador_telefone: (document.getElementById('fp-telefone')?.value || '').trim(),
+    patrocinador_status: document.getElementById('fp-status')?.value || 'Ativo',
+    updated_at: new Date().toISOString()
+  };
+  let res;
+  try {
+    if (editingPatrocinadorId) {
+      const existing = allData.find(d => d.__backendId === editingPatrocinadorId);
+      res = await window.dataSdk.update(Object.assign({}, existing, payload));
+    } else {
+      payload.created_at = new Date().toISOString();
+      res = await window.dataSdk.create(payload);
+    }
+  } catch (ex) { res = { isOk: false, error: ex }; }
+  if (btn) { btn.disabled = false; btn.innerHTML = '<i data-lucide="save" class="w-4 h-4"></i> Salvar'; try{ if(window.lucide) lucide.createIcons(); }catch(_){} }
+  if (res && res.isOk) {
+    showToast(editingPatrocinadorId ? 'Patrocinador atualizado!' : 'Patrocinador cadastrado!');
+    cancelarPatrocinador();
+  } else {
+    if (err) { err.textContent = 'Erro ao salvar patrocinador. Recarregue a página e tente novamente.'; err.classList.remove('hidden'); }
+    console.error('Erro salvar patrocinador', res);
+  }
+}
+function editarPatrocinador(id) {
+  const p = allData.find(d => d.__backendId === id); if (!p) return;
+  editingPatrocinadorId = id;
+  const wrap = document.getElementById('form-patrocinador-wrapper');
+  if (wrap) wrap.classList.remove('hidden');
+  const set = (id,val)=>{ const el=document.getElementById(id); if(el) el.value = (val ?? ''); };
+  set('fp-nome', p.patrocinador_nome || '');
+  set('fp-valor', p.patrocinador_valor ?? '');
+  set('fp-tipo', p.patrocinador_tipo || 'Mensal');
+  set('fp-data-primeira', p.patrocinador_data_primeira_parcela || p.patrocinador_data_inicio || '');
+  set('fp-forma-pagamento', p.patrocinador_forma_pagamento || 'Pix');
+  set('fp-telefone', p.patrocinador_telefone || '');
+  set('fp-status', p.patrocinador_status || 'Ativo');
+  const btnC = document.getElementById('btn-cancelar-patrocinador'); if (btnC) btnC.classList.remove('hidden');
+  atualizarCamposPagamento();
+}
+function cancelarPatrocinador() {
+  editingPatrocinadorId = null;
+  document.getElementById('form-patrocinador').reset();
+  document.getElementById('form-patrocinador-wrapper').classList.add('hidden');
+  document.getElementById('btn-cancelar-patrocinador').classList.add('hidden');
+  document.getElementById('f-pat-meses').disabled = false;
+}
+async function clonarPatrocinador(id) {
+  const p = allData.find(d => d.__backendId === id); if (!p) return;
+  const copia = Object.assign({}, p, { patrocinador_nome: (p.patrocinador_nome||'') + ' (Cópia)', created_at: new Date().toISOString() });
+  delete copia.__backendId;
+  const res = await window.dataSdk.create(copia);
+  if (res && res.isOk) showToast('Patrocinador clonado!'); else showToast('Erro ao clonar.', 'error');
+}
+
+
+// Inicializa??o (garante carregar dados salvos e renderizar a tela)
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    if (window.dataSdk && typeof window.dataSdk.init === 'function') {
+      await window.dataSdk.init(dataHandler);
+    } else {
+      // fallback: renderiza com o que estiver em mem?ria
+      if (typeof dataHandler?.onDataChanged === 'function') dataHandler.onDataChanged([]);
+    }
+  } catch (e) {
+    console.error('Erro ao inicializar dataSdk:', e);
+    try { if (typeof dataHandler?.onDataChanged === 'function') dataHandler.onDataChanged([]); } catch(_){}
+  }
+  try { if (typeof alternarFiltroDataRelatorio === 'function') alternarFiltroDataRelatorio(); } catch(_){}
+  try { switchTab('dashboard'); } catch(e){ console.error(e); }
+  try { if (window.lucide) lucide.createIcons(); } catch(_){}
+});
+
+</script>
+  <script>
+    window.addEventListener('DOMContentLoaded', function () {
+      try { window.dataSdk.init(dataHandler); } catch (e) { console.error(e); }
+      try { window.elementSdk.init({ defaultConfig: defaultConfig }); } catch (e) { console.error(e); }
+      try { lucide.createIcons(); } catch (e) {}
+      var setv=function(id,v){try{var el=document.getElementById(id); if(el&&!el.value) el.value=v;}catch(e){}};
+      var today=new Date().toISOString().split('T')[0];
+      setv('fc-data-abertura',today); setv('fc-data',today); setv('fp-data-pagamento',today); setv('fi-data-entrada',today); setv('fm-data-cadastro',today);
+      setv('fp-mes-ano', (new Date().getFullYear()+'-'+String(new Date().getMonth()+1).padStart(2,'0')));
+      try { switchTab('caixa'); } catch(e) {}
+    });
+  </script>
+</body>
+</html>
