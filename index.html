@@ -7,85 +7,172 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet">
+  
+  <!-- Firebase (cole sua config abaixo) -->
   <script>
+    window.FIREBASE_CONFIG = {
+      apiKey: "COLE_SUA_API_KEY_AQUI",
+      authDomain: "SEU_PROJETO.firebaseapp.com",
+      projectId: "SEU_PROJETO",
+      storageBucket: "SEU_PROJETO.appspot.com",
+      messagingSenderId: "000000000000",
+      appId: "1:000000000000:web:000000000000"
+    };
+  </script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script>
+/* Firebase-backed dataSdk (Firestore) with localStorage fallback.
+ * Como usar:
+ * 1) Crie um projeto no Firebase (https://console.firebase.google.com)
+ * 2) Ative Firestore Database e (recomendado) Authentication > Método de login > Anônimo
+ * 3) Em Configurações do projeto > Seus apps > Web, copie o firebaseConfig
+ * 4) Cole o config em window.FIREBASE_CONFIG (neste arquivo/HTML) OU crie firebase-config.js
+ * Os dados ficam na coleção: mago_volei_dados (documento por registro, id = __backendId)
+ */
 (function () {
   const STORAGE_KEY = 'mago_volei_dados_v1';
+  const COLLECTION = 'mago_volei_dados';
 
-  function load() {
-    try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
-    } catch (e) {
-      return [];
+  function loadLocal() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { return []; }
+  }
+  function saveLocal(data) { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+  function uid() { return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9); }
+
+  let _handler = null;
+  let _useFirebase = false;
+  let _db = null;
+  let _unsubscribe = null;
+  let _cache = [];
+
+  function notify(data) {
+    _cache = Array.isArray(data) ? data : [];
+    if (_handler && typeof _handler.onDataChanged === 'function') {
+      try { _handler.onDataChanged(_cache.slice()); } catch (e) { console.error(e); }
     }
   }
 
-  function save(data) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  function getConfig() {
+    return window.FIREBASE_CONFIG || null;
   }
 
-  function uid() {
-    return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
+  async function initFirebase() {
+    const cfg = getConfig();
+    if (!cfg || !cfg.apiKey || cfg.apiKey === 'COLE_SUA_API_KEY_AQUI') return false;
+    if (!window.firebase) {
+      console.error('Firebase SDK não carregado. Verifique os scripts no HTML.');
+      return false;
+    }
+    try {
+      if (!firebase.apps || !firebase.apps.length) {
+        firebase.initializeApp(cfg);
+      } else {
+        firebase.app();
+      }
+      // auth anônima (recomendado quando as regras exigem request.auth != null)
+      if (firebase.auth) {
+        try { await firebase.auth().signInAnonymously(); } catch (e) { console.warn('Auth anônima não disponível:', e.message); }
+      }
+      _db = firebase.firestore();
+      _useFirebase = true;
+      return true;
+    } catch (e) {
+      console.error('Falha ao iniciar Firebase:', e);
+      return false;
+    }
   }
 
-  let _handler = null;
+  function startListener() {
+    if (!_useFirebase || !_db) return;
+    if (_unsubscribe) { try { _unsubscribe(); } catch (e) {} }
+    _unsubscribe = _db.collection(COLLECTION).onSnapshot((snap) => {
+      const data = [];
+      snap.forEach((doc) => {
+        const d = doc.data() || {};
+        d.__backendId = d.__backendId || doc.id;
+        data.push(d);
+      });
+      try { saveLocal(data); } catch (e) {}
+      notify(data);
+    }, (err) => {
+      console.error('Erro no listener Firestore:', err);
+      notify(loadLocal());
+    });
+  }
 
   window.dataSdk = {
     async init(handler) {
       _handler = handler;
-      try {
-        if (_handler && typeof _handler.onDataChanged === 'function') {
-          _handler.onDataChanged(load());
-        }
-        return { isOk: true };
-      } catch (e) {
-        console.error(e);
-        return { isOk: false, error: e };
+      const ok = await initFirebase();
+      if (ok) {
+        startListener();
+        return { isOk: true, mode: 'firebase' };
       }
+      // fallback local
+      _useFirebase = false;
+      console.warn('Firebase não configurado - usando armazenamento local (não sincroniza entre aparelhos).');
+      notify(loadLocal());
+      return { isOk: true, mode: 'local' };
     },
 
     async create(record) {
       try {
-        const data = load();
-        const rec = Object.assign({}, record, { __backendId: record.__backendId || uid() });
-        data.push(rec);
-        save(data);
-        if (_handler && typeof _handler.onDataChanged === 'function') {
-          _handler.onDataChanged(load());
+        const rec = Object.assign({}, record);
+        rec.__backendId = rec.__backendId || uid();
+        rec._updatedAt = new Date().toISOString();
+        if (_useFirebase && _db) {
+          await _db.collection(COLLECTION).doc(rec.__backendId).set(rec, { merge: true });
+          return { isOk: true, data: rec };
         }
+        const data = loadLocal();
+        data.push(rec);
+        saveLocal(data);
+        notify(loadLocal());
         return { isOk: true, data: rec };
       } catch (e) {
+        console.error('create error', e);
         return { isOk: false, error: e };
       }
     },
 
     async update(record) {
       try {
-        const data = load();
-        const idx = data.findIndex((d) => d.__backendId === record.__backendId);
-        if (idx === -1) {
-          return { isOk: false, error: { message: 'Registro nao encontrado' } };
+        if (!record || !record.__backendId) return { isOk: false, error: { message: 'Registro sem __backendId' } };
+        const rec = Object.assign({}, record, { _updatedAt: new Date().toISOString() });
+        if (_useFirebase && _db) {
+          await _db.collection(COLLECTION).doc(rec.__backendId).set(rec, { merge: true });
+          return { isOk: true, data: rec };
         }
-        data[idx] = Object.assign({}, data[idx], record);
-        save(data);
-        if (_handler && typeof _handler.onDataChanged === 'function') {
-          _handler.onDataChanged(load());
-        }
+        const data = loadLocal();
+        const idx = data.findIndex((d) => d.__backendId === rec.__backendId);
+        if (idx === -1) return { isOk: false, error: { message: 'Registro nao encontrado' } };
+        data[idx] = Object.assign({}, data[idx], rec);
+        saveLocal(data);
+        notify(loadLocal());
         return { isOk: true, data: data[idx] };
       } catch (e) {
+        console.error('update error', e);
         return { isOk: false, error: e };
       }
     },
 
     async delete(record) {
       try {
-        let data = load();
-        data = data.filter((d) => d.__backendId !== record.__backendId);
-        save(data);
-        if (_handler && typeof _handler.onDataChanged === 'function') {
-          _handler.onDataChanged(load());
+        if (!record || !record.__backendId) return { isOk: false, error: { message: 'Registro sem __backendId' } };
+        if (_useFirebase && _db) {
+          await _db.collection(COLLECTION).doc(record.__backendId).delete();
+          return { isOk: true };
         }
+        let data = loadLocal();
+        data = data.filter((d) => d.__backendId !== record.__backendId);
+        saveLocal(data);
+        notify(loadLocal());
         return { isOk: true };
       } catch (e) {
+        console.error('delete error', e);
         return { isOk: false, error: e };
       }
     }
@@ -93,13 +180,7 @@
 
   window.elementSdk = {
     init(opts) {
-      try {
-        if (opts && typeof opts.onConfigChange === 'function') {
-          opts.onConfigChange(opts.defaultConfig || {});
-        }
-      } catch (e) {
-        console.error(e);
-      }
+      try { if (opts && typeof opts.onConfigChange === 'function') { opts.onConfigChange(opts.defaultConfig || {}); } } catch (e) { console.error(e); }
     }
   };
 })();
@@ -761,7 +842,16 @@
        </div>
       </div>
      </div>
-     <div id="inventario-list" class="grid gap-4"></div>
+     <div class="bg-slate-800 rounded-xl p-4 border border-slate-700 mb-4">
+    <h3 class="text-cyan-300 font-semibold mb-2 flex items-center gap-2">Importar planilha (CSV)</h3>
+    <p class="text-slate-400 text-xs mb-3">Colunas: Material; Categoria; Quantidade; Qtd Mínima; Valor Unitário; Fornecedor; Localização; Data Entrada. Itens já cadastrados (mesmo nome) são ignorados.</p>
+    <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+      <input id="import-inventario-file" type="file" accept=".csv,text/csv" class="text-sm text-slate-300">
+      <button type="button" onclick="importarInventarioCSV()" class="bg-cyan-600 hover:bg-cyan-700 text-white font-semibold py-2 px-4 rounded-lg">Importar</button>
+    </div>
+    <p id="import-inventario-resultado" class="text-sm mt-3 text-slate-300"></p>
+  </div>
+  <div id="inventario-list" class="grid gap-4"></div>
      <div id="inventario-empty" class="text-center py-16">
       <div class="text-5xl mb-4">
        📦
@@ -2308,6 +2398,91 @@ document.addEventListener('DOMContentLoaded', async () => {
   try { switchTab('dashboard'); } catch(e){ console.error(e); }
   try { if (window.lucide) lucide.createIcons(); } catch(_){}
 });
+
+﻿/* ---------- IMPORTACAO DE INVENTARIO (CSV) ---------- */
+function normTextoImport(v) { return String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim(); }
+function parseLinhaCSV(linha, sep) {
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < linha.length; i++) {
+    const c = linha[i];
+    if (q) {
+      if (c === '"' && linha[i+1] === '"') { cur += '"'; i++; }
+      else if (c === '"') q = false;
+      else cur += c;
+    } else if (c === '"') q = true;
+    else if (c === sep) { out.push(cur); cur = ''; }
+    else cur += c;
+  }
+  out.push(cur);
+  return out.map(v => v.trim());
+}
+function numImport(v) {
+  let t = String(v ?? '').trim().replace(/[R$\s]/g, '');
+  if (!t) return 0;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const n = parseFloat(t);
+  return isNaN(n) ? 0 : n;
+}
+function dataImport(v) {
+  const t = String(v ?? '').trim();
+  if (!t) return '';
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return m[0];
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  return '';
+}
+async function importarInventarioCSV() {
+  const input = document.getElementById('import-inventario-file');
+  const out = document.getElementById('import-inventario-resultado');
+  const file = input && input.files && input.files[0];
+  if (!file) { showToast('Selecione um arquivo CSV.', 'error'); return; }
+  let texto = await file.text();
+  texto = texto.replace(/^\uFEFF/, '');
+  const linhas = texto.split(/\r?\n/).filter(l => l.trim());
+  if (linhas.length < 2) { showToast('Arquivo vazio ou sem dados.', 'error'); return; }
+  const sep = linhas[0].includes(';') ? ';' : ',';
+  const cab = parseLinhaCSV(linhas[0], sep).map(c => normTextoImport(c).replace(/[^a-z]/g, ''));
+  const idx = (...nomes) => { for (const n of nomes) { const k = cab.indexOf(n); if (k >= 0) return k; } return -1; };
+  const col = {
+    material: idx('material', 'item', 'nome'),
+    categoria: idx('categoria'),
+    quantidade: idx('quantidade', 'qtd', 'estoque'),
+    minima: idx('qtdminima', 'quantidademinima', 'minima', 'estoqueminimo'),
+    valor: idx('valorunitario', 'valorunit', 'valor'),
+    fornecedor: idx('fornecedor'),
+    localizacao: idx('localizacao', 'local'),
+    data: idx('dataentrada', 'data')
+  };
+  if (col.material < 0) { showToast('Coluna "Material" n\u00e3o encontrada no arquivo.', 'error'); return; }
+  const get = (c, k) => col[k] >= 0 ? (c[col[k]] ?? '') : '';
+  const existentes = new Set(getInventario().map(i => normTextoImport(i.material)));
+  let importados = 0, ignorados = 0, erros = 0;
+  for (const linha of linhas.slice(1)) {
+    const c = parseLinhaCSV(linha, sep);
+    const material = String(get(c, 'material')).replace(/\s+/g, ' ').trim();
+    if (!material) { erros++; continue; }
+    const chave = normTextoImport(material);
+    if (existentes.has(chave)) { ignorados++; continue; }
+    const payload = {
+      type: 'inventario', record_type: 'inventario', material,
+      categoria: get(c, 'categoria').trim() || 'Outro',
+      quantidade: numImport(get(c, 'quantidade')),
+      quantidade_minima: numImport(get(c, 'minima')),
+      valor_unitario: numImport(get(c, 'valor')),
+      fornecedor: get(c, 'fornecedor').trim(),
+      localizacao: get(c, 'localizacao').trim(),
+      data_entrada: dataImport(get(c, 'data')),
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    const res = await window.dataSdk.create(payload);
+    if (res && res.isOk) { importados++; existentes.add(chave); } else erros++;
+  }
+  input.value = '';
+  if (out) out.textContent = `Importados: ${importados} \u00b7 J\u00e1 cadastrados (ignorados): ${ignorados}${erros ? ' \u00b7 Erros: ' + erros : ''}`;
+  showToast('Importa\u00e7\u00e3o conclu\u00edda!');
+}
 
 </script>
   <script>
