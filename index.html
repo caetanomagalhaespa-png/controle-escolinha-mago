@@ -8,7 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/lucide@0.263.0/dist/umd/lucide.min.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&amp;display=swap" rel="stylesheet">
   
-  <!-- Firebase (cole sua config abaixo) -->
+  <!-- Firebase (projeto magovolei-c606a) -->
   <script>
     window.FIREBASE_CONFIG = {
       apiKey: "AIzaSyCpOc8MyZNdC7iiygtJTpJyJpjfQPNAGIU",
@@ -969,6 +969,18 @@
       <p class="text-slate-400">Exportação, consulta e impressão/PDF (use os filtros do Dashboard)</p>
      </div>
      <p class="text-slate-400 text-xs mb-3">CSV/Excel para planilha. "Imprimir / PDF" abre o relatório para salvar em PDF pelo navegador.</p>
+     <div class="bg-slate-800 rounded-xl p-4 border border-slate-700 mb-8">
+     <h3 class="text-amber-300 font-semibold mb-2">Backup e importação de dados</h3>
+     <p class="text-slate-400 text-xs mb-3">Exporte um backup do navegador atual (arquivo .json) e importe no site online. Registros já existentes são ignorados.</p>
+     <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center mb-3">
+       <button type="button" onclick="exportarBackupJSON()" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 px-4 rounded-lg">Exportar backup (JSON)</button>
+     </div>
+     <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+       <input id="import-backup-file" type="file" accept=".json,application/json" class="text-sm text-slate-300">
+       <button type="button" onclick="importarBackupJSON()" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 px-4 rounded-lg">Importar backup</button>
+     </div>
+     <p id="import-backup-resultado" class="text-sm mt-3 text-slate-300"></p>
+    </div>
      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mb-8">
        <button onclick="exportarRelatorioExcel('completo')" class="bg-orange-500 hover:bg-orange-600 text-white font-semibold py-2.5 px-4 rounded-lg transition-all flex items-center justify-center gap-2">Completo (CSV/Excel)</button>
        <button onclick="exportarRelatorioExcel('financeiro')" class="bg-green-600 hover:bg-green-700 text-white font-semibold py-2.5 px-4 rounded-lg transition-all flex items-center justify-center gap-2">Financeiro (CSV)</button>
@@ -2488,6 +2500,34 @@ async function importarInventarioCSV() {
   input.value = '';
   if (out) out.textContent = `Importados: ${importados} \u00b7 J\u00e1 cadastrados (ignorados): ${ignorados}${erros ? ' \u00b7 Erros: ' + erros : ''}`;
   showToast('Importa\u00e7\u00e3o conclu\u00edda!');
+}
+
+﻿/* ---------- BACKUP / IMPORTACAO DE DADOS (JSON) ---------- */
+function exportarBackupJSON() {
+  const dados = allData.map(d => Object.assign({}, d));
+  if (!dados.length) { showToast('Nenhum dado para exportar.', 'error'); return; }
+  downloadBlob(JSON.stringify(dados, null, 2), 'backup-escolinha-' + hojeISO() + '.json', 'application/json;charset=utf-8;');
+  showToast('Backup exportado!');
+}
+async function importarBackupJSON() {
+  const input = document.getElementById('import-backup-file');
+  const out = document.getElementById('import-backup-resultado');
+  const file = input && input.files && input.files[0];
+  if (!file) { showToast('Selecione o arquivo de backup (.json).', 'error'); return; }
+  let lista;
+  try { lista = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch (e) { showToast('Arquivo inv\u00e1lido.', 'error'); return; }
+  if (!Array.isArray(lista)) { showToast('Arquivo de backup inv\u00e1lido.', 'error'); return; }
+  const existentes = new Set(allData.map(d => d.__backendId));
+  let importados = 0, ignorados = 0, erros = 0;
+  for (const reg of lista) {
+    if (!reg || typeof reg !== 'object') { erros++; continue; }
+    if (reg.__backendId && existentes.has(reg.__backendId)) { ignorados++; continue; }
+    const res = await window.dataSdk.create(Object.assign({}, reg));
+    if (res && res.isOk) { importados++; if (reg.__backendId) existentes.add(reg.__backendId); } else erros++;
+  }
+  input.value = '';
+  if (out) out.textContent = `Importados: ${importados} \u00b7 J\u00e1 existentes (ignorados): ${ignorados}${erros ? ' \u00b7 Erros: ' + erros : ''}`;
+  showToast('Importa\u00e7\u00e3o de backup conclu\u00edda!');
 }
 
 </script>
