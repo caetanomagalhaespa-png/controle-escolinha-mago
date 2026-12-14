@@ -977,6 +977,7 @@
      </div>
      <div class="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
        <input id="import-backup-file" type="file" accept=".json,application/json" class="text-sm text-slate-300">
+       <button type="button" onclick="importarDoNavegador()" class="bg-slate-600 hover:bg-slate-500 text-white font-semibold py-2 px-4 rounded-lg">Importar dados deste navegador</button>
        <button type="button" onclick="importarBackupJSON()" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2 px-4 rounded-lg">Importar backup</button>
      </div>
      <p id="import-backup-resultado" class="text-sm mt-3 text-slate-300"></p>
@@ -2509,14 +2510,7 @@ function exportarBackupJSON() {
   downloadBlob(JSON.stringify(dados, null, 2), 'backup-escolinha-' + hojeISO() + '.json', 'application/json;charset=utf-8;');
   showToast('Backup exportado!');
 }
-async function importarBackupJSON() {
-  const input = document.getElementById('import-backup-file');
-  const out = document.getElementById('import-backup-resultado');
-  const file = input && input.files && input.files[0];
-  if (!file) { showToast('Selecione o arquivo de backup (.json).', 'error'); return; }
-  let lista;
-  try { lista = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch (e) { showToast('Arquivo inv\u00e1lido.', 'error'); return; }
-  if (!Array.isArray(lista)) { showToast('Arquivo de backup inv\u00e1lido.', 'error'); return; }
+async function importarListaBackup(lista, out) {
   const existentes = new Set(allData.map(d => d.__backendId));
   let importados = 0, ignorados = 0, erros = 0;
   for (const reg of lista) {
@@ -2525,6 +2519,26 @@ async function importarBackupJSON() {
     const res = await window.dataSdk.create(Object.assign({}, reg));
     if (res && res.isOk) { importados++; if (reg.__backendId) existentes.add(reg.__backendId); } else erros++;
   }
+  if (out) out.textContent = `Importados: ${importados} \u00b7 J\u00e1 existentes (ignorados): ${ignorados}${erros ? ' \u00b7 Erros: ' + erros : ''}`;
+  return { importados, ignorados, erros };
+}
+async function importarDoNavegador() {
+  const out = document.getElementById('import-backup-resultado');
+  let lista;
+  try { lista = JSON.parse(localStorage.getItem('mago_volei_dados_v1') || '[]'); } catch (e) { lista = []; }
+  if (!Array.isArray(lista) || lista.length === 0) { showToast('Nenhum dado salvo neste navegador.', 'error'); if (out) out.textContent = 'Nenhum dado salvo neste navegador.'; return; }
+  await importarListaBackup(lista, out);
+  showToast('Dados deste navegador importados!');
+}
+async function importarBackupJSON() {
+  const input = document.getElementById('import-backup-file');
+  const out = document.getElementById('import-backup-resultado');
+  const file = input && input.files && input.files[0];
+  if (!file) { showToast('Selecione o arquivo de backup (.json).', 'error'); return; }
+  let lista;
+  try { lista = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch (e) { showToast('Arquivo inv\u00e1lido.', 'error'); return; }
+  if (!Array.isArray(lista)) { showToast('Arquivo de backup inv\u00e1lido.', 'error'); return; }
+  await importarListaBackup(lista, out);
   input.value = '';
   if (out) out.textContent = `Importados: ${importados} \u00b7 J\u00e1 existentes (ignorados): ${ignorados}${erros ? ' \u00b7 Erros: ' + erros : ''}`;
   showToast('Importa\u00e7\u00e3o de backup conclu\u00edda!');
